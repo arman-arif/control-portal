@@ -28,19 +28,44 @@ github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+V
 // runAsUser runs a command as the site user, with only the environment
 // given. The deploy script and git never run as root.
 var runAsUser = func(ctx context.Context, out io.Writer, s protocol.Site, dir string, env []string, name string, args ...string) (string, error) {
-	uid, gid, err := siteOwner(s)
+	cmd, err := siteUserCommand(ctx, s, name, args...)
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	var stdout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(out, &stdout), out
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
 	return stdout.String(), err
+}
+
+// siteUserCommand prepares a command that runs as the site user in a process
+// group of its own. When ctx ends (a job timeout) the whole group is killed,
+// so nothing the command started, such as a build inside a deploy script,
+// keeps running after the job is reported as stopped.
+func siteUserCommand(ctx context.Context, s protocol.Site, name string, args ...string) (*exec.Cmd, error) {
+	uid, gid, err := siteOwner(s)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)},
+		Setpgid:    true,
+	}
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	return cmd, nil
+}
+
+// killProcessGroup kills a command started with Setpgid and everything in
+// its process group.
+func killProcessGroup(cmd *exec.Cmd) error {
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
 }
 
 func sshDir(s protocol.Site) string        { return s.HomeDir() + "/.ssh" }

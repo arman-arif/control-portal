@@ -81,6 +81,10 @@ func TestStackRecipes(t *testing.T) {
 		if len(steps) == 0 {
 			t.Fatalf("%s: no recipe", c)
 		}
+		// apt-get update fails while the deprecated PHP PPA is listed.
+		if steps[0].title != "check the PHP package repository" {
+			t.Errorf("%s: first step is %q, want the PHP repository check", c, steps[0].title)
+		}
 		last := steps[len(steps)-1]
 		if last.args == nil || last.args[0] != "apt-get" || last.args[1] != "install" {
 			t.Fatalf("%s: last step is %q, want an apt-get install", c, last.title)
@@ -94,8 +98,8 @@ func TestStackRecipes(t *testing.T) {
 	}
 
 	php := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentPHP, Version: "8.3"}))
-	if !slices.Contains(php, "add-apt-repository -y --no-update ppa:ondrej/php") {
-		t.Fatalf("php recipe does not add the PPA: %q", php)
+	if !slices.Contains(php, "fn: use packages.sury.org for PHP") || slices.ContainsFunc(php, func(c string) bool { return strings.Contains(c, "ppa:") }) {
+		t.Fatalf("php recipe does not use packages.sury.org: %q", php)
 	}
 	install := php[len(php)-1]
 	for _, pkg := range []string{"php8.3-fpm", "php8.3-cli", "php8.3-mysql", "php8.3-redis"} {
@@ -108,6 +112,13 @@ func TestStackRecipes(t *testing.T) {
 	}
 	if old := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentPHP, Version: "7.4"})); !strings.Contains(old[len(old)-1], "php7.4-json") {
 		t.Errorf("php 7.4 install misses php7.4-json")
+	}
+	// PHP 8.5 has OPcache built in and no php8.5-opcache package.
+	if !strings.Contains(install, " php8.3-opcache") {
+		t.Errorf("php 8.3 install misses opcache: %q", install)
+	}
+	if v85 := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentPHP, Version: "8.5"})); strings.Contains(v85[len(v85)-1], "opcache") {
+		t.Errorf("php 8.5 install asks for an opcache package: %q", v85[len(v85)-1])
 	}
 
 	node := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentNodeJS, Version: "24"}))

@@ -45,5 +45,8 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now keel-agent
+systemctl enable keel-agent
+# restart, not start: an agent already running from an earlier link would
+# keep its old credentials, which the panel no longer accepts.
+systemctl restart keel-agent
 echo "keel: done. This server will appear as online in the panel within a few seconds."

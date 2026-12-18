@@ -9,7 +9,7 @@ import { timeAgo } from '../format.js'
 const repoLink = (url) => url.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '')
 
 export function DeploymentsTab({ site, online, onChange }) {
-  const { data: deployments, refresh } = usePolling(() => api.deployments(site.id), 2000)
+  const { data: deployments, refresh } = usePolling(() => api.deployments(site.id), 2000, site.id)
   const [open, setOpen] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -280,6 +280,7 @@ function ScriptCard({ site, onChange }) {
           <code className="font-mono">.env</code> file is left alone. <code className="font-mono">php</code> is PHP {site.php_version}.
         </p>
         <textarea
+          aria-label="Deploy script"
           className="block h-64 w-full rounded-md border border-slate-300 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 shadow-sm"
           value={script}
           onChange={(e) => setScript(e.target.value)}

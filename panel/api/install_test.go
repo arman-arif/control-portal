@@ -76,3 +76,15 @@ func TestInstallScriptParses(t *testing.T) {
 		}
 	}
 }
+
+// Linking a server again must restart an agent that is already running, or it
+// keeps the old credentials the panel no longer accepts.
+func TestInstallScriptRestartsAgent(t *testing.T) {
+	script := renderInstallScript(t, "")
+	if !strings.Contains(script, "\nsystemctl restart keel-agent\n") {
+		t.Fatal("the install script doesn't restart keel-agent")
+	}
+	if strings.Contains(script, "--now") {
+		t.Fatal("the install script still uses enable --now, which leaves a running agent alone")
+	}
+}

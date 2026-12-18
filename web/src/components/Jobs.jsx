@@ -133,7 +133,7 @@ export function JobLog({ jobId }) {
 }
 
 export function JobsCard({ serverId, online }) {
-  const { data: jobs, refresh } = usePolling(() => api.jobs(serverId), 3000)
+  const { data: jobs, refresh } = usePolling(() => api.jobs(serverId), 3000, serverId)
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
 

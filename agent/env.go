@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/arman-arif/control-portal/protocol"
@@ -16,14 +15,12 @@ import (
 
 // runAsUserWithInput is runAsUser with stdin.
 var runAsUserWithInput = func(ctx context.Context, s protocol.Site, dir string, stdin string, name string, args ...string) (stdout, stderr string, err error) {
-	uid, gid, err := siteOwner(s)
+	cmd, err := siteUserCommand(ctx, s, name, args...)
 	if err != nil {
 		return "", "", err
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = userEnv(s)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

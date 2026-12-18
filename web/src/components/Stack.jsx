@@ -31,7 +31,7 @@ function conflict(id, version, inv) {
 }
 
 export function StackCard({ serverId, online, inventory }) {
-  const { data: jobs, refresh } = usePolling(() => api.jobs(serverId), 3000)
+  const { data: jobs, refresh } = usePolling(() => api.jobs(serverId), 3000, serverId)
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
 

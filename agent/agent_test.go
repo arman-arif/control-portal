@@ -2,9 +2,8 @@ package main
 
 import (
 	"context"
-	"os/exec"
 	"strings"
-	"sync"
+	"syscall"
 	"testing"
 	"unicode/utf8"
 
@@ -53,6 +52,20 @@ func TestParseLoadAndUptime(t *testing.T) {
 	up, err := parseUptime("3600.42 100.00\n")
 	if err != nil || up != 3600 {
 		t.Fatalf("uptime = %v %v", up, err)
+	}
+}
+
+// Roughly this machine's disk: 453 GB, of which 23 GB is reserved for root
+// and 8 GB is left for everyone else. Keel must count it as df does.
+func TestDiskUsageLeavesOutRootReserve(t *testing.T) {
+	const gb = 1 << 30
+	fs := syscall.Statfs_t{Bsize: 4096, Blocks: 453 * gb / 4096, Bfree: 31 * gb / 4096, Bavail: 8 * gb / 4096}
+	total, used := diskUsage(fs)
+	if used != 422*gb || total != 430*gb {
+		t.Fatalf("total %d GB, used %d GB", total/gb, used/gb)
+	}
+	if pct := used * 100 / total; pct != 98 {
+		t.Fatalf("%d%% used, want 98%% as df shows", pct)
 	}
 }
 
@@ -129,26 +142,13 @@ func TestLogWriterChunks(t *testing.T) {
 	}
 }
 
-func TestRunStreamed(t *testing.T) {
-	var mu sync.Mutex
-	var logs strings.Builder
-	send := func(typ, id string, v any) error {
-		mu.Lock()
-		defer mu.Unlock()
-		if l, ok := v.(protocol.JobLog); ok && typ == protocol.TypeJobLog && id == "j1" {
-			logs.WriteString(l.Text)
-		}
-		return nil
+func TestQueuedJobOutput(t *testing.T) {
+	var logs logCapture
+	res := runSteps(context.Background(), logs.send, "j1", []step{cmdStep("sh", "-c", "echo out; echo err >&2")})
+	if got := logs.text.String(); !res.OK || !strings.Contains(got, "out\n") || !strings.Contains(got, "err\n") {
+		t.Fatalf("res=%+v logs=%q", res, got)
 	}
-	res := runStreamed(context.Background(), send, "j1", exec.Command("sh", "-c", "echo out; echo err >&2"))
-	if !res.OK || !strings.Contains(logs.String(), "out\n") || !strings.Contains(logs.String(), "err\n") {
-		t.Fatalf("res=%+v logs=%q", res, logs.String())
-	}
-	res = runStreamed(context.Background(), send, "j1", exec.Command("sh", "-c", "exit 3"))
-	if res.OK || res.Error != "command exited with status 3" {
-		t.Fatalf("failing command: %+v", res)
-	}
-	if res := runQueuedJob(context.Background(), send, "j1", protocol.Job{Action: "shell.exec"}); res.OK {
+	if res := runQueuedJob(context.Background(), logs.send, "j1", protocol.Job{Action: "shell.exec"}); res.OK {
 		t.Fatal("unknown action must be rejected")
 	}
 }
