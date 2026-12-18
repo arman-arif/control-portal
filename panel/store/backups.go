@@ -35,6 +35,7 @@ type Backup struct {
 	Storage    string   `json:"storage"`
 	// DestinationID is the bucket of a backup whose Storage is s3.
 	DestinationID *int64          `json:"destination_id"`
+	Scheduled     bool            `json:"scheduled"`
 	Location      string          `json:"location"`
 	Status        string          `json:"status"`
 	Size          int64           `json:"size"`
@@ -54,7 +55,7 @@ type Backup struct {
 // ErrRestorePending means the backup is being restored already.
 var ErrRestorePending = errors.New("this backup is already being restored")
 
-const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, destination_id, location, status, size, manifest, error, job_id, created_at, finished_at,
+const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, destination_id, scheduled, location, status, size, manifest, error, job_id, created_at, finished_at,
 	restore_job_id, (SELECT j.status FROM jobs j WHERE j.id = restore_job_id), (SELECT j.error FROM jobs j WHERE j.id = restore_job_id), restored_at`
 
 // restoreIdle is true while a backup isn't being restored.
@@ -62,7 +63,7 @@ const restoreIdle = `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = restore_job_i
 
 func scanBackup(row pgx.Row) (Backup, error) {
 	var b Backup
-	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.DestinationID, &b.Location,
+	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.DestinationID, &b.Scheduled, &b.Location,
 		&b.Status, &b.Size, &b.Manifest, &b.Error, &b.JobID, &b.CreatedAt, &b.FinishedAt,
 		&b.RestoreJobID, &b.RestoreStatus, &b.RestoreError, &b.RestoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -99,6 +100,8 @@ type NewBackup struct {
 	Location   string
 	// DestinationID puts the backup in a bucket instead of on the server.
 	DestinationID *int64
+	// Scheduled backups are the only ones retention deletes.
+	Scheduled bool
 }
 
 // CreateBackupJob records a backup and queues the job that makes it, in one
@@ -116,9 +119,9 @@ func (s *Store) CreateBackupJob(ctx context.Context, userID int64, nb NewBackup,
 	if nb.DestinationID != nil {
 		storage = "s3"
 	}
-	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups(user_id, server_id, kind, site_id, database_id, label, databases, location, storage, destination_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+backupCols,
-		userID, nb.ServerID, nb.Kind, nb.SiteID, nb.DatabaseID, nb.Label, nb.Databases, nb.Location, storage, nb.DestinationID))
+	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups(user_id, server_id, kind, site_id, database_id, label, databases, location, storage, destination_id, scheduled)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+backupCols,
+		userID, nb.ServerID, nb.Kind, nb.SiteID, nb.DatabaseID, nb.Label, nb.Databases, nb.Location, storage, nb.DestinationID, nb.Scheduled))
 	switch uniqueViolation(err) {
 	case "backups_one_running_site_idx", "backups_one_running_database_idx":
 		return Backup{}, Job{}, ErrBackupPending
@@ -144,6 +147,11 @@ func (s *Store) ListSiteBackups(ctx context.Context, userID, siteID int64, limit
 
 func (s *Store) ListDatabaseBackups(ctx context.Context, userID, databaseID int64, limit int) ([]Backup, error) {
 	return s.queryBackups(ctx, `SELECT `+backupCols+` FROM backups WHERE user_id=$1 AND database_id=$2 ORDER BY id DESC LIMIT $3`, userID, databaseID, limit)
+}
+
+// BackupByID reads a backup for the panel's own bookkeeping, of any user.
+func (s *Store) BackupByID(ctx context.Context, id int64) (Backup, error) {
+	return scanBackup(s.db.QueryRow(ctx, `SELECT `+backupCols+` FROM backups WHERE id=$1`, id))
 }
 
 func (s *Store) GetBackup(ctx context.Context, userID, id int64) (Backup, error) {

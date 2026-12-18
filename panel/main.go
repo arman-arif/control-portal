@@ -152,6 +152,7 @@ func serve() {
 	if err := a.Recover(ctx); err != nil {
 		log.Fatalf("cleaning up jobs: %v", err)
 	}
+	go a.RunScheduler(ctx)
 	srv := &http.Server{
 		Addr:              listen,
 		Handler:           a.Handler(),

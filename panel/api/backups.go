@@ -71,39 +71,131 @@ func (a *API) handleSetSiteBackupDatabases(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) handleCreateSiteBackup(w http.ResponseWriter, r *http.Request) {
-	site, ok := a.siteFromPath(w, r)
-	if !ok {
+// backupRefusal is why a backup can't be made now, in words for the user.
+type backupRefusal struct {
+	status int
+	msg    string
+}
+
+func (e *backupRefusal) Error() string { return e.msg }
+
+func refuse(status int, msg string) error { return &backupRefusal{status: status, msg: msg} }
+
+func writeBackupError(w http.ResponseWriter, err error) {
+	var r *backupRefusal
+	if errors.As(err, &r) {
+		writeError(w, r.status, r.msg)
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	internalError(w, err)
+}
+
+// siteBackupPlan checks a site can be backed up now and describes the backup.
+func (a *API) siteBackupPlan(ctx context.Context, userID int64, site store.Site) (store.NewBackup, *protocol.Site, error) {
 	if site.Status != store.SiteActive {
-		writeError(w, http.StatusConflict, "the site can be backed up once it is active")
-		return
+		return store.NewBackup{}, nil, refuse(http.StatusConflict, "the site can be backed up once it is active")
 	}
 	dbs, err := a.store.SiteBackupDatabases(ctx, userID, site.ID)
 	if err != nil {
-		internalError(w, err)
-		return
+		return store.NewBackup{}, nil, err
 	}
 	names := make([]string, 0, len(dbs))
 	for _, d := range dbs {
 		if d.Status != store.DBActive {
-			writeError(w, http.StatusConflict, "the database "+d.Name+" isn't ready; wait for it or take it out of the site's backups")
-			return
+			return store.NewBackup{}, nil, refuse(http.StatusConflict, "the database "+d.Name+" isn't ready; wait for it or take it out of the site's backups")
 		}
 		names = append(names, d.Name)
 	}
 	if len(names) > 0 {
 		if inv, ok := a.hub.Inventory(site.ServerID); ok && inv.MySQL == "" && inv.MariaDB == "" {
-			writeError(w, http.StatusConflict, "neither MySQL nor MariaDB is installed on this server, so its databases can't be backed up")
-			return
+			return store.NewBackup{}, nil, refuse(http.StatusConflict, "neither MySQL nor MariaDB is installed on this server, so its databases can't be backed up")
 		}
 	}
 	p := a.siteParams(site)
-	a.startBackup(w, r, store.NewBackup{
-		ServerID: site.ServerID, Kind: protocol.BackupKindSite, SiteID: &site.ID, Label: site.Domain, Databases: names,
-	}, &p)
+	return store.NewBackup{ServerID: site.ServerID, Kind: protocol.BackupKindSite, SiteID: &site.ID, Label: site.Domain, Databases: names}, &p, nil
+}
+
+// databaseBackupPlan checks a database can be backed up now and describes the
+// backup.
+func (a *API) databaseBackupPlan(ctx context.Context, userID int64, db store.Database) (store.NewBackup, error) {
+	if db.Status != store.DBActive {
+		return store.NewBackup{}, refuse(http.StatusConflict, "the database can be backed up once it is active")
+	}
+	sv, err := a.store.GetServer(ctx, userID, db.ServerID)
+	if err != nil {
+		return store.NewBackup{}, err
+	}
+	if !sv.Linked {
+		return store.NewBackup{}, refuse(http.StatusConflict, "this server is not linked yet")
+	}
+	if inv, ok := a.hub.Inventory(sv.ID); ok && inv.MySQL == "" && inv.MariaDB == "" {
+		return store.NewBackup{}, refuse(http.StatusConflict, "neither MySQL nor MariaDB is installed on this server; install one from the Stack tab")
+	}
+	return store.NewBackup{ServerID: db.ServerID, Kind: protocol.BackupKindDatabase, DatabaseID: &db.ID, Label: db.Name, Databases: []string{db.Name}}, nil
+}
+
+// makeBackup records a backup and queues its job, in the given storage or on
+// the server when destinationID is nil.
+func (a *API) makeBackup(ctx context.Context, userID int64, nb store.NewBackup, site *protocol.Site, destinationID *int64) (store.Backup, store.Job, error) {
+	var storage *protocol.S3Storage
+	if destinationID != nil {
+		d, err := a.store.GetDestination(ctx, userID, *destinationID)
+		if isNotFound(err) {
+			return store.Backup{}, store.Job{}, refuse(http.StatusBadRequest, "unknown backup storage")
+		} else if err != nil {
+			return store.Backup{}, store.Job{}, err
+		}
+		storage, nb.DestinationID = destinationStorage(d), &d.ID
+	}
+	suffix := make([]byte, 4)
+	rand.Read(suffix)
+	nb.Location = protocol.BackupLocation(nb.ServerID, nb.Kind, nb.Label, time.Now(), hex.EncodeToString(suffix))
+	params := protocol.Backup{Location: nb.Location, Site: site, Databases: nb.Databases, Storage: storage}
+	if err := params.Validate(); err != nil {
+		return store.Backup{}, store.Job{}, err
+	}
+	backup, job, err := a.store.CreateBackupJob(ctx, userID, nb, protocol.ActionBackupCreate, mustJSON(params))
+	if errors.Is(err, store.ErrBackupPending) {
+		return store.Backup{}, store.Job{}, refuse(http.StatusConflict, "a backup of this "+nb.Kind+" is already being made")
+	} else if err != nil {
+		return store.Backup{}, store.Job{}, err
+	}
+	a.jobs.Dispatch(ctx, nb.ServerID)
+	return backup, job, nil
+}
+
+// readDestination reads the optional destination_id of a Back up now request.
+func readDestination(w http.ResponseWriter, r *http.Request) (*int64, bool) {
+	var in struct {
+		DestinationID *int64 `json:"destination_id"`
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, &in) {
+		return nil, false
+	}
+	return in.DestinationID, true
+}
+
+func (a *API) handleCreateSiteBackup(w http.ResponseWriter, r *http.Request) {
+	site, ok := a.siteFromPath(w, r)
+	if !ok {
+		return
+	}
+	dest, ok := readDestination(w, r)
+	if !ok {
+		return
+	}
+	ctx, userID := r.Context(), userFrom(r).ID
+	nb, p, err := a.siteBackupPlan(ctx, userID, site)
+	if err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	backup, job, err := a.makeBackup(ctx, userID, nb, p, dest)
+	if err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"backup": backup, "job": job})
 }
 
 func (a *API) handleListDatabaseBackups(w http.ResponseWriter, r *http.Request) {
@@ -124,62 +216,21 @@ func (a *API) handleCreateDatabaseBackup(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if db.Status != store.DBActive {
-		writeError(w, http.StatusConflict, "the database can be backed up once it is active")
+	dest, ok := readDestination(w, r)
+	if !ok {
 		return
 	}
-	sv, err := a.store.GetServer(r.Context(), userFrom(r).ID, db.ServerID)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if !a.checkDatabaseServer(w, sv) {
-		return
-	}
-	a.startBackup(w, r, store.NewBackup{
-		ServerID: db.ServerID, Kind: protocol.BackupKindDatabase, DatabaseID: &db.ID, Label: db.Name, Databases: []string{db.Name},
-	}, nil)
-}
-
-// startBackup records a backup, queues its job and answers with both. The
-// request may name a destination_id to put the backup in a bucket.
-func (a *API) startBackup(w http.ResponseWriter, r *http.Request, nb store.NewBackup, site *protocol.Site) {
 	ctx, userID := r.Context(), userFrom(r).ID
-	var in struct {
-		DestinationID *int64 `json:"destination_id"`
-	}
-	if r.ContentLength != 0 && !readJSON(w, r, &in) {
+	nb, err := a.databaseBackupPlan(ctx, userID, db)
+	if err != nil {
+		writeBackupError(w, err)
 		return
 	}
-	var storage *protocol.S3Storage
-	if in.DestinationID != nil {
-		d, err := a.store.GetDestination(ctx, userID, *in.DestinationID)
-		if isNotFound(err) {
-			writeError(w, http.StatusBadRequest, "unknown backup storage")
-			return
-		} else if err != nil {
-			internalError(w, err)
-			return
-		}
-		storage, nb.DestinationID = destinationStorage(d), &d.ID
-	}
-	suffix := make([]byte, 4)
-	rand.Read(suffix)
-	nb.Location = protocol.BackupLocation(nb.ServerID, nb.Kind, nb.Label, time.Now(), hex.EncodeToString(suffix))
-	params := protocol.Backup{Location: nb.Location, Site: site, Databases: nb.Databases, Storage: storage}
-	if err := params.Validate(); err != nil {
-		internalError(w, err)
+	backup, job, err := a.makeBackup(ctx, userID, nb, nil, dest)
+	if err != nil {
+		writeBackupError(w, err)
 		return
 	}
-	backup, job, err := a.store.CreateBackupJob(ctx, userID, nb, protocol.ActionBackupCreate, mustJSON(params))
-	if errors.Is(err, store.ErrBackupPending) {
-		writeError(w, http.StatusConflict, "a backup of this "+nb.Kind+" is already being made")
-		return
-	} else if err != nil {
-		internalError(w, err)
-		return
-	}
-	a.jobs.Dispatch(ctx, nb.ServerID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"backup": backup, "job": job})
 }
 
@@ -250,22 +301,27 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 // deleteBucketBackup deletes a backup in a bucket from the panel, so it can
-// be deleted even after its server is gone. Only objects under the backup's
-// own recorded location are removed.
+// be deleted even after its server is gone.
 func (a *API) deleteBucketBackup(w http.ResponseWriter, r *http.Request, b store.Backup) {
-	ctx, userID := r.Context(), userFrom(r).ID
+	if err := a.deleteFromBucket(r.Context(), userFrom(r).ID, b); err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// deleteFromBucket removes a backup's objects, only those under its own
+// recorded location, then its row.
+func (a *API) deleteFromBucket(ctx context.Context, userID int64, b store.Backup) error {
 	st, err := a.destinationWithSecret(ctx, userID, *b.DestinationID)
 	if err != nil {
-		internalError(w, err)
-		return
+		return err
 	}
 	b, err = a.store.MarkBackupDeleting(ctx, userID, b.ID)
 	if isNotFound(err) {
-		writeError(w, http.StatusConflict, "this backup is still being made, restored or already being deleted")
-		return
+		return refuse(http.StatusConflict, "this backup is still being made, restored or already being deleted")
 	} else if err != nil {
-		internalError(w, err)
-		return
+		return err
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
@@ -274,14 +330,9 @@ func (a *API) deleteBucketBackup(w http.ResponseWriter, r *http.Request, b store
 		if ferr := a.store.BackupDeleteFailed(dctx, b.ID, msg); ferr != nil {
 			log.Printf("recording failed delete of backup %d: %v", b.ID, ferr)
 		}
-		writeError(w, http.StatusBadGateway, msg)
-		return
+		return refuse(http.StatusBadGateway, msg)
 	}
-	if err := a.store.DeleteBackupRow(dctx, b.ID); err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+	return a.store.DeleteBackupRow(dctx, b.ID)
 }
 
 // handleRestoreBackup restores a ready backup onto its own site and the
@@ -439,6 +490,9 @@ func (a *API) backupJobFinished(ctx context.Context, job store.Job) {
 			manifest = job.Result
 		}
 		err = a.store.BackupMade(ctx, *job.BackupID, ok, job.Error, m.Size(), manifest)
+		if b, berr := a.store.BackupByID(ctx, *job.BackupID); err == nil && berr == nil && b.Scheduled {
+			a.scheduledBackupDone(ctx, b)
+		}
 	case protocol.ActionBackupRestore:
 		err = a.store.RestoreFinished(ctx, *job.BackupID, ok)
 	case protocol.ActionBackupDelete:

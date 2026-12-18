@@ -92,6 +92,7 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
                 </span>
               )}
               {b.status === 'ready' && <span className="text-sm text-slate-500">{formatBytes(b.size)}</span>}
+              {b.scheduled && <span className="text-xs text-slate-500">scheduled</span>}
               {b.storage === 's3' && (
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{destinationName(destinations, b.destination_id)}</span>
               )}
@@ -239,6 +240,153 @@ function RestoreForm({ backup, online, onDone }) {
   )
 }
 
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const pad = (n) => String(n).padStart(2, '0')
+
+// localTime shows a UTC weekday and hour in the browser's time.
+function localTime(frequency, weekday, hour) {
+  const d = new Date()
+  d.setUTCHours(hour, 0, 0, 0)
+  if (frequency === 'weekly') d.setUTCDate(d.getUTCDate() + ((weekday - d.getUTCDay() + 7) % 7))
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return frequency === 'weekly' ? `${d.toLocaleDateString([], { weekday: 'long' })} ${time}` : time
+}
+
+// BackupSchedule makes backups of a site or database on its own, daily or
+// weekly, and keeps the newest few of them.
+function BackupSchedule({ kind, id, destinations, online }) {
+  const { data, refresh } = usePolling(() => api.backupSchedule(kind, id), 15000, `${kind}/${id}`)
+  const [form, setForm] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const current = data?.frequency ? data : null
+  const edit = () =>
+    setForm(
+      current
+        ? { frequency: current.frequency, weekday: current.weekday, hour: current.hour, destination_id: current.destination_id ?? '', keep: current.keep }
+        : { frequency: 'daily', weekday: 0, hour: 2, destination_id: '', keep: 7 },
+    )
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+
+  const save = async (frequency) => {
+    setError('')
+    setBusy(true)
+    try {
+      await api.setBackupSchedule(kind, id, {
+        frequency,
+        weekday: Number(form?.weekday ?? 0),
+        hour: Number(form?.hour ?? 0),
+        destination_id: form?.destination_id ? Number(form.destination_id) : null,
+        keep: Number(form?.keep ?? 1),
+      })
+      setForm(null)
+      refresh()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 border-b border-slate-100 px-5 py-3 text-sm">
+      {!form && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {current ? (
+            <span>
+              Backed up {current.frequency === 'weekly' ? `every ${localTime('weekly', current.weekday, current.hour)}` : `daily at ${localTime('daily', 0, current.hour)}`}{' '}
+              to {current.destination_id ? destinationName(destinations, current.destination_id) : 'this server'}, keeping {current.keep}.{' '}
+              {data.next_run && <span className="text-slate-500">Next: {new Date(data.next_run).toLocaleString()}.</span>}
+            </span>
+          ) : (
+            <span className="text-slate-500">No schedule: backups are only made when you click Back up now.</span>
+          )}
+          <Button variant="secondary" className="ml-auto px-2.5 py-1 text-xs" onClick={edit}>
+            {current ? 'Change schedule' : 'Schedule backups'}
+          </Button>
+          {current?.last_run_at && (
+            <span className="w-full text-xs text-slate-500">
+              Last run {timeAgo(current.last_run_at)}: {current.last_result}
+            </span>
+          )}
+        </div>
+      )}
+      {form && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="block text-slate-600">How often</span>
+              <select className="rounded-md border border-slate-300 bg-white px-2 py-1" value={form.frequency} onChange={set('frequency')}>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+              </select>
+            </label>
+            {form.frequency === 'weekly' && (
+              <label className="space-y-1">
+                <span className="block text-slate-600">Day (UTC)</span>
+                <select className="rounded-md border border-slate-300 bg-white px-2 py-1" value={form.weekday} onChange={set('weekday')}>
+                  {weekdays.map((d, i) => (
+                    <option key={d} value={i}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="space-y-1">
+              <span className="block text-slate-600">Hour (UTC)</span>
+              <select className="rounded-md border border-slate-300 bg-white px-2 py-1" value={form.hour} onChange={set('hour')}>
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {pad(h)}:00
+                  </option>
+                ))}
+              </select>
+            </label>
+            {destinations?.length > 0 && (
+              <label className="space-y-1">
+                <span className="block text-slate-600">Keep it on</span>
+                <select className="rounded-md border border-slate-300 bg-white px-2 py-1" value={form.destination_id} onChange={set('destination_id')}>
+                  <option value="">this server</option>
+                  {destinations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {storageLabel(d)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="space-y-1">
+              <span className="block text-slate-600">Backups to keep</span>
+              <input type="number" min="1" max="365" className="w-20 rounded-md border border-slate-300 px-2 py-1" value={form.keep} onChange={set('keep')} />
+            </label>
+          </div>
+          <p className="text-xs text-slate-500">
+            That is {localTime(form.frequency, Number(form.weekday), Number(form.hour))} your time. After each scheduled backup, older scheduled ones
+            beyond the number to keep are deleted; backups made with Back up now are never deleted. A server that is offline at the time is skipped
+            until the next one.
+          </p>
+          <ErrorNote>{error}</ErrorNote>
+          <div className="flex gap-2">
+            <Button className="px-2.5 py-1 text-xs" disabled={busy || !online} onClick={() => save(form.frequency)}>
+              {busy && <Spinner />}
+              Save schedule
+            </Button>
+            {current && (
+              <Button variant="danger" className="px-2.5 py-1 text-xs" disabled={busy} onClick={() => save('off')}>
+                Turn off
+              </Button>
+            )}
+            <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => setForm(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // SiteBackupsTab is the Backups tab of a site: what goes into its backups,
 // a button to make one now, and the list.
 export function SiteBackupsTab({ site, online }) {
@@ -342,6 +490,7 @@ export function SiteBackupsTab({ site, online }) {
             <ErrorNote>{actionError}</ErrorNote>
           </div>
         )}
+        <BackupSchedule kind="sites" id={site.id} destinations={destinations} online={online} />
         <BackupList backups={data?.backups} online={online} onChange={refresh} />
       </Card>
     </div>
@@ -387,6 +536,7 @@ export function DatabaseBackups({ database, online }) {
           <ErrorNote>{actionError || error.message}</ErrorNote>
         </div>
       )}
+      <BackupSchedule kind="databases" id={database.id} destinations={destinations} online={online} />
       <BackupList backups={data?.backups} online={online} onChange={refresh} />
     </div>
   )

@@ -96,7 +96,7 @@ func (a *API) handleDeleteDestination(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := a.store.DeleteDestination(r.Context(), userFrom(r).ID, id); {
 	case errors.Is(err, store.ErrInUse):
-		writeError(w, http.StatusConflict, "this storage still holds backups; delete them first")
+		writeError(w, http.StatusConflict, "this storage still holds backups or a backup schedule uses it; delete those or change the schedule first")
 	case isNotFound(err):
 		writeError(w, http.StatusNotFound, "storage not found")
 	case err != nil:

@@ -26,6 +26,14 @@ import (
 // by KEEL_TEST_DATABASE_URL, or skips the test when it is not set.
 func newTestServer(t *testing.T, configure ...func(*Config)) *httptest.Server {
 	t.Helper()
+	srv, _ := newTestAPI(t, configure...)
+	return srv
+}
+
+// newTestAPI is newTestServer that also returns the API, for tests that
+// call into it directly, such as the backup scheduler's tick.
+func newTestAPI(t *testing.T, configure ...func(*Config)) (*httptest.Server, *API) {
+	t.Helper()
 	dbURL := os.Getenv("KEEL_TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("KEEL_TEST_DATABASE_URL not set")
@@ -68,7 +76,7 @@ func newTestServer(t *testing.T, configure ...func(*Config)) *httptest.Server {
 	a := New(cfg, st, hub.New())
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, a
 }
 
 type client struct {

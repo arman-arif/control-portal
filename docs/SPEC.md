@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: on-demand backups (on the server or in S3-compatible storage) and restore are done.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: backups (on demand or scheduled, on the server or in S3-compatible storage) and restore are done.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -159,3 +159,4 @@ Milestone 4 (December 2026):
 17. **No encryption by Keel**: archives are plain, so storage buckets must be private (server-side encryption can be switched on in the bucket).
 18. **Alert email** will go through SMTP set on the Settings page, its password sealed like other secrets.
 19. **Restore** replaces what is chosen (the site's files, each database) with the backup's state. Dump checksums are checked before any database is dropped; the archive is unpacked as the site user into `<site>.keel-restore` and checked while it streams, and only then swapped with the site folder. Before a database is dropped it is dumped to `/var/backups/keel/.before-restore`, and loaded back if the restore's load fails. Leftover folders are removed by the agent as root. Restores and backups don't change a site's status.
+20. **Schedules**: one per site or database, daily or weekly at a UTC hour, with a storage and a number to keep. The panel checks every minute; a schedule runs once for its latest slot it hasn't run for and that came after it was set, so a panel that was down catches up with one backup. The slot is taken before the backup starts, so a server that is offline or busy is skipped until the next slot. Retention deletes only scheduled backups beyond the number to keep, in the same storage, after a scheduled backup succeeds.
