@@ -16,6 +16,7 @@ import (
 	"github.com/arman-arif/control-portal/panel/github"
 	"github.com/arman-arif/control-portal/panel/hub"
 	"github.com/arman-arif/control-portal/panel/jobs"
+	"github.com/arman-arif/control-portal/panel/mail"
 	"github.com/arman-arif/control-portal/panel/secrets"
 	"github.com/arman-arif/control-portal/panel/store"
 	"github.com/arman-arif/control-portal/protocol"
@@ -33,6 +34,8 @@ type Config struct {
 	GitHubAPI      string // https://api.github.com unless set (for tests)
 	// CheckStorage tests a backup bucket from the panel; tests replace it.
 	CheckStorage func(context.Context, protocol.S3Storage) error
+	// SendMail sends an email; tests replace it.
+	SendMail func(context.Context, mail.Server, mail.Message) error
 	// DeleteFromStorage removes one backup from a bucket; tests replace it.
 	DeleteFromStorage func(ctx context.Context, st protocol.S3Storage, location string) error
 	GitHubWeb         string // https://github.com unless set (for tests)
@@ -56,6 +59,9 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	}
 	if cfg.DeleteFromStorage == nil {
 		cfg.DeleteFromStorage = deleteFromStorage
+	}
+	if cfg.SendMail == nil {
+		cfg.SendMail = mail.Send
 	}
 	if cfg.GitHubWeb == "" {
 		cfg.GitHubWeb = "https://github.com"
@@ -142,6 +148,10 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/databases/{id}/backups", a.requireUser(a.handleListDatabaseBackups))
 	mux.Handle("POST /api/databases/{id}/backups", a.requireUser(a.handleCreateDatabaseBackup))
 	mux.Handle("GET /api/servers/{id}/backups", a.requireUser(a.handleListServerBackups))
+	mux.Handle("GET /api/smtp", a.requireUser(a.handleGetSMTP))
+	mux.Handle("PUT /api/smtp", a.requireUser(a.handleSaveSMTP))
+	mux.Handle("DELETE /api/smtp", a.requireUser(a.handleDeleteSMTP))
+	mux.Handle("POST /api/smtp/test", a.requireUser(a.handleTestSMTP))
 	mux.Handle("GET /api/storage-destinations", a.requireUser(a.handleListDestinations))
 	mux.Handle("POST /api/storage-destinations", a.requireUser(a.handleCreateDestination))
 	mux.Handle("POST /api/storage-destinations/test", a.requireUser(a.handleTestDestination))
