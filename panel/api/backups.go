@@ -141,13 +141,32 @@ func (a *API) handleCreateDatabaseBackup(w http.ResponseWriter, r *http.Request)
 	}, nil)
 }
 
-// startBackup records a backup, queues its job and answers with both.
+// startBackup records a backup, queues its job and answers with both. The
+// request may name a destination_id to put the backup in a bucket.
 func (a *API) startBackup(w http.ResponseWriter, r *http.Request, nb store.NewBackup, site *protocol.Site) {
 	ctx, userID := r.Context(), userFrom(r).ID
+	var in struct {
+		DestinationID *int64 `json:"destination_id"`
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, &in) {
+		return
+	}
+	var storage *protocol.S3Storage
+	if in.DestinationID != nil {
+		d, err := a.store.GetDestination(ctx, userID, *in.DestinationID)
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "unknown backup storage")
+			return
+		} else if err != nil {
+			internalError(w, err)
+			return
+		}
+		storage, nb.DestinationID = destinationStorage(d), &d.ID
+	}
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
 	nb.Location = protocol.BackupLocation(nb.ServerID, nb.Kind, nb.Label, time.Now(), hex.EncodeToString(suffix))
-	params := protocol.Backup{Location: nb.Location, Site: site, Databases: nb.Databases}
+	params := protocol.Backup{Location: nb.Location, Site: site, Databases: nb.Databases, Storage: storage}
 	if err := params.Validate(); err != nil {
 		internalError(w, err)
 		return
@@ -203,8 +222,13 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	storage, err := a.backupStorage(ctx, userID, b)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
 	// Only the location the panel recorded is ever deleted.
-	b, job, err := a.store.StartBackupDelete(ctx, userID, b.ID, protocol.ActionBackupDelete, mustJSON(protocol.Backup{Location: b.Location}))
+	b, job, err := a.store.StartBackupDelete(ctx, userID, b.ID, protocol.ActionBackupDelete, mustJSON(protocol.Backup{Location: b.Location, Storage: storage}))
 	if isNotFound(err) {
 		writeError(w, http.StatusConflict, "this backup is still being made or already being deleted")
 		return
@@ -251,7 +275,12 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "type "+b.Label+" to confirm the restore")
 		return
 	}
-	params := protocol.BackupRestore{Location: b.Location, KeepEnv: in.KeepEnv}
+	storage, err := a.backupStorage(ctx, userID, b)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	params := protocol.BackupRestore{Location: b.Location, Storage: storage, KeepEnv: in.KeepEnv}
 	if in.Files {
 		if b.Kind != protocol.BackupKindSite {
 			writeError(w, http.StatusBadRequest, "a database backup has no files")

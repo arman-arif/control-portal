@@ -5,9 +5,11 @@
 #   keel-vps-jammy  Ubuntu 22.04, a stand-in VPS to link to the panel
 #   keel-pebble     Ubuntu 24.04 running Pebble, a test ACME server standing
 #                   in for Let's Encrypt (optional: `pebble` creates it)
+#   keel-s3         Ubuntu 24.04 running versitygw, an S3-compatible server
+#                   for backup storage (optional: `s3` creates it)
 #
 # Usage: scripts/lxc-dev.sh up | down | reset | env | link NAME 'INSTALL COMMAND'
-#        scripts/lxc-dev.sh pebble | acme-host VPS DOMAIN...
+#        scripts/lxc-dev.sh pebble | acme-host VPS DOMAIN... | s3
 #
 # For HTTPS tests, run `pebble`, set KEEL_ACME_SERVER from `env`, and point
 # each test domain at its VPS with `acme-host`, for example
@@ -29,6 +31,9 @@ set -euo pipefail
 
 DB=keel-db
 PEBBLE=keel-pebble
+S3=keel-s3
+# versitygw serves a folder over S3; MinIO no longer publishes binaries.
+VERSITYGW_VERSION=1.12.0
 VPSES=(keel-vps-noble:noble keel-vps-jammy:jammy)
 BRIDGE=lxcbr0
 
@@ -136,6 +141,38 @@ UNIT
 
 # cmd_acme_host makes Pebble resolve the domains to a VPS, replacing any
 # earlier entry for them.
+cmd_s3() {
+	ensure "$S3" noble
+	lxc-attach -n "$S3" -- env V="$VERSITYGW_VERSION" bash -euc '
+		export DEBIAN_FRONTEND=noninteractive
+		if ! command -v versitygw >/dev/null; then
+			echo "keel: installing versitygw $V in keel-s3"
+			command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl >/dev/null; }
+			curl -fsSL -o /tmp/versitygw.deb "https://github.com/versity/versitygw/releases/download/v$V/versitygw_${V}_linux_amd64.deb"
+			dpkg -i /tmp/versitygw.deb >/dev/null
+		fi
+		mkdir -p /srv/s3/keel-backups
+		cat >/etc/systemd/system/keel-s3.service <<UNIT
+[Unit]
+Description=versitygw S3 server for Keel backups
+After=network-online.target
+[Service]
+ExecStart=/usr/bin/versitygw --access keel --secret keel-dev-secret --port :7070 posix /srv/s3
+Restart=always
+[Install]
+WantedBy=multi-user.target
+UNIT
+		systemctl daemon-reload
+		systemctl enable keel-s3 >/dev/null 2>&1
+		systemctl restart keel-s3'
+	cat <<EOF
+keel: S3 storage for backups (Settings, Backup storage):
+  endpoint   $(ip_of "$S3"):7070   (no HTTPS, path-style URLs)
+  bucket     keel-backups
+  access key keel
+  secret key keel-dev-secret
+EOF
+}
 cmd_acme_host() { # vps domain...
 	[ $# -ge 2 ] || { echo "usage: $0 acme-host VPS DOMAIN..." >&2; exit 2; }
 	local vps=$1 ip
@@ -162,7 +199,7 @@ cmd_up() {
 }
 
 cmd_down() {
-	for n in "$DB" "$PEBBLE" "${VPSES[@]%%:*}"; do
+	for n in "$DB" "$PEBBLE" "$S3" "${VPSES[@]%%:*}"; do
 		running "$n" && lxc-stop -n "$n" && echo "keel: stopped $n"
 	done
 	return 0
@@ -187,6 +224,7 @@ reset) cmd_reset ;;
 env) cmd_env ;;
 link) shift; cmd_link "$@" ;;
 pebble) cmd_pebble ;;
+s3) cmd_s3 ;;
 acme-host) shift; cmd_acme_host "$@" ;;
-*) echo "usage: $0 up | down | reset | env | link NAME 'INSTALL COMMAND' | pebble | acme-host VPS DOMAIN..." >&2; exit 2 ;;
+*) echo "usage: $0 up | down | reset | env | link NAME 'INSTALL COMMAND' | pebble | acme-host VPS DOMAIN... | s3" >&2; exit 2 ;;
 esac

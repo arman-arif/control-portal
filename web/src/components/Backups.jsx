@@ -5,6 +5,7 @@ import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
 import { JobLog } from './Jobs.jsx'
 import { formatBytes, timeAgo } from '../format.js'
+import { storageLabel } from './Storage.jsx'
 
 const statusStyles = {
   running: 'bg-indigo-50 text-indigo-700',
@@ -17,10 +18,33 @@ function BackupStatus({ status }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusStyles[status] || ''}`}>{status}</span>
 }
 
+const useDestinations = () => usePolling(() => api.destinations(), 60000).data
+
+// BackupTarget picks where a new backup goes, once there is backup storage.
+function BackupTarget({ destinations, value, onChange }) {
+  if (!destinations?.length) return null
+  return (
+    <label className="flex items-center gap-2 text-xs text-slate-600">
+      Keep it on
+      <select className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">this server</option>
+        {destinations.map((d) => (
+          <option key={d.id} value={d.id}>
+            {storageLabel(d)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+const destinationName = (destinations, id) => destinations?.find((d) => d.id === id)?.name ?? 'backup storage'
+
 // BackupList shows backups newest first, each with its job's log on demand.
 // withNames adds what each backup is of, for lists that mix sites and
 // databases.
 export function BackupList({ backups, online, onChange, withNames = false }) {
+  const destinations = useDestinations()
   const [open, setOpen] = useState(null)
   const [error, setError] = useState('')
 
@@ -67,6 +91,9 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
                 </span>
               )}
               {b.status === 'ready' && <span className="text-sm text-slate-500">{formatBytes(b.size)}</span>}
+              {b.storage === 's3' && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{destinationName(destinations, b.destination_id)}</span>
+              )}
               <span className="text-sm text-slate-500">
                 {b.kind === 'site'
                   ? b.databases.length
@@ -98,7 +125,15 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
             {open === b.id && (
               <div className="mt-3 space-y-3">
                 <p className="text-xs text-slate-500">
-                  On the server in <code className="font-mono">/var/backups/keel/{b.location}</code>
+                  {b.storage === 's3' ? (
+                    <>
+                      In the storage {destinationName(destinations, b.destination_id)} under <code className="font-mono">{b.location}</code>
+                    </>
+                  ) : (
+                    <>
+                      On the server in <code className="font-mono">/var/backups/keel/{b.location}</code>
+                    </>
+                  )}
                 </p>
                 {b.status === 'ready' && !restoring(b) && <RestoreForm backup={b} online={online} onDone={onChange} />}
                 {b.restore_job_id && (
@@ -201,6 +236,8 @@ function RestoreForm({ backup, online, onDone }) {
 // a button to make one now, and the list.
 export function SiteBackupsTab({ site, online }) {
   const { data, error, refresh } = usePolling(() => api.siteBackups(site.id), 3000, site.id)
+  const destinations = useDestinations()
+  const [target, setTarget] = useState('')
   const [picked, setPicked] = useState(null) // database IDs while editing
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -230,7 +267,7 @@ export function SiteBackupsTab({ site, online }) {
     setActionError('')
     setBusy(true)
     try {
-      await api.createSiteBackup(site.id)
+      await api.createSiteBackup(site.id, target ? Number(target) : null)
       await refresh()
     } catch (err) {
       setActionError(err.message)
@@ -249,7 +286,7 @@ export function SiteBackupsTab({ site, online }) {
           <p className="mt-1 text-sm text-slate-500">
             The site folder <code className="font-mono">{site.dir}</code>, <code className="font-mono">.env</code> included, and the
             databases ticked here. Backups are kept on the server in <code className="font-mono">/var/backups/keel</code>, readable
-            only by root.
+            only by root, or in backup storage set up on the Settings page.
           </p>
         </div>
         {error && <ErrorNote>{error.message}</ErrorNote>}
@@ -285,10 +322,13 @@ export function SiteBackupsTab({ site, online }) {
       <Card>
         <div className="flex items-center border-b border-slate-100 px-5 py-3">
           <h2 className="font-medium">Backups</h2>
-          <Button className="ml-auto px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || changed || !online || site.status !== 'active'}>
-            {(busy || pending) && <Spinner />}
-            {pending ? 'Backing up…' : 'Back up now'}
-          </Button>
+          <div className="ml-auto flex items-center gap-3">
+            <BackupTarget destinations={destinations} value={target} onChange={setTarget} />
+            <Button className="px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || changed || !online || site.status !== 'active'}>
+              {(busy || pending) && <Spinner />}
+              {pending ? 'Backing up…' : 'Back up now'}
+            </Button>
+          </div>
         </div>
         {actionError && (
           <div className="px-5 pt-3">
@@ -304,6 +344,8 @@ export function SiteBackupsTab({ site, online }) {
 // DatabaseBackups lists one database's own backups, with a button to make one.
 export function DatabaseBackups({ database, online }) {
   const { data, error, refresh } = usePolling(() => api.databaseBackups(database.id), 3000, database.id)
+  const destinations = useDestinations()
+  const [target, setTarget] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const pending = data?.backups.some((b) => b.status === 'running')
@@ -312,7 +354,7 @@ export function DatabaseBackups({ database, online }) {
     setActionError('')
     setBusy(true)
     try {
-      await api.createDatabaseBackup(database.id)
+      await api.createDatabaseBackup(database.id, target ? Number(target) : null)
       await refresh()
     } catch (err) {
       setActionError(err.message)
@@ -325,10 +367,13 @@ export function DatabaseBackups({ database, online }) {
     <div className="mt-3 w-full rounded-md border border-slate-200">
       <div className="flex items-center border-b border-slate-100 px-5 py-2">
         <h3 className="text-sm font-medium">Backups of {database.name}</h3>
-        <Button className="ml-auto px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || !online || database.status !== 'active'}>
-          {(busy || pending) && <Spinner />}
-          {pending ? 'Backing up…' : 'Back up now'}
-        </Button>
+        <div className="ml-auto flex items-center gap-3">
+          <BackupTarget destinations={destinations} value={target} onChange={setTarget} />
+          <Button className="px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || !online || database.status !== 'active'}>
+            {(busy || pending) && <Spinner />}
+            {pending ? 'Backing up…' : 'Back up now'}
+          </Button>
+        </div>
       </div>
       {(error || actionError) && (
         <div className="px-5 pt-3">
