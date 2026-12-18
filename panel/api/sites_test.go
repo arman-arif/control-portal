@@ -200,7 +200,16 @@ func TestSiteSSL(t *testing.T) {
 		t.Fatalf("SSL without Certbot = %d", code)
 	}
 	report(protocol.Inventory{Nginx: "1.24.0", PHP: []string{"8.3"}, Certbot: "2.9.0"})
-	eventually(t, func() bool { return c.do("POST", ssl, map[string]string{"email": "not an email"}, nil) == 400 })
+	// The email is checked before the inventory, so wait for Certbot to show up
+	// in the inventory itself, not for the 400.
+	eventually(t, func() bool {
+		var snap struct{ Inventory *protocol.Inventory }
+		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
+		return snap.Inventory != nil && snap.Inventory.Certbot != ""
+	})
+	if code := c.do("POST", ssl, map[string]string{"email": "not an email"}, nil); code != 400 {
+		t.Fatalf("SSL with a bad email = %d", code)
+	}
 
 	var started siteResponse
 	if code := c.do("POST", ssl, map[string]string{}, &started); code != 202 || started.Site.Status != store.SiteUpdating {

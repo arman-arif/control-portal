@@ -126,6 +126,9 @@ UNIT
 	for v in "${VPSES[@]%%:*}"; do
 		running "$v" || continue
 		printf '%s\n' "$ca" | lxc-attach -n "$v" -- bash -c 'cat >/usr/local/share/ca-certificates/keel-pebble.crt && update-ca-certificates >/dev/null'
+		# Pebble keeps accounts in memory, so after the restart above Certbot's
+		# saved account is unknown to it ("Account ... not found").
+		lxc-attach -n "$v" -- rm -rf "/etc/letsencrypt/accounts/$ip:14000"
 		echo "keel: $v trusts the Pebble endpoint"
 	done
 	echo "export KEEL_ACME_SERVER=https://$ip:14000/dir"
