@@ -3,16 +3,16 @@ import { useState } from 'react'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
+import { BackupList } from './Backups.jsx'
 
 const empty = { name: '', endpoint: '', secure: true, region: '', bucket: '', prefix: 'keel', path_style: false, access_key: '', secret_key: '' }
-
-export const storageLabel = (d) => `${d.name} (${d.bucket}${d.prefix ? '/' + d.prefix : ''})`
 
 export function StorageCard() {
   const { data, error, refresh } = usePolling(() => api.destinations(), 30000)
   const [form, setForm] = useState(null)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState({ ok: '', error: '' })
+  const [open, setOpen] = useState(null)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
 
   const run = async (what, fn) => {
@@ -133,14 +133,46 @@ export function StorageCard() {
                 {d.bucket}
                 {d.prefix ? '/' + d.prefix : ''} at {d.endpoint}
               </span>
-              <span className="text-xs text-slate-500">{d.backups === 1 ? '1 backup' : `${d.backups} backups`}</span>
+              <button
+                className="text-xs text-indigo-700 hover:underline disabled:text-slate-500 disabled:no-underline"
+                disabled={d.backups === 0}
+                aria-expanded={open === d.id}
+                onClick={() => setOpen(open === d.id ? null : d.id)}
+              >
+                {d.backups === 1 ? '1 backup' : `${d.backups} backups`}
+              </button>
               <Button variant="danger" className="ml-auto px-2.5 py-1 text-xs" disabled={d.backups > 0 || !!busy} onClick={() => remove(d)}>
                 Remove
               </Button>
+              {open === d.id && <DestinationBackups destination={d} onChange={refresh} />}
             </li>
           ))}
         </ul>
       )}
     </Card>
+  )
+}
+
+// DestinationBackups lists what a bucket holds, including backups of servers
+// that have been removed, which have no other page.
+function DestinationBackups({ destination, onChange }) {
+  const { data, error, refresh } = usePolling(() => api.destinationBackups(destination.id), 5000, destination.id)
+  return (
+    <div className="mt-2 w-full rounded-md border border-slate-200">
+      {error && (
+        <div className="px-5 pt-3">
+          <ErrorNote>{error.message}</ErrorNote>
+        </div>
+      )}
+      <BackupList
+        backups={data?.backups}
+        online
+        withNames
+        onChange={() => {
+          refresh()
+          onChange()
+        }}
+      />
+    </div>
   )
 }

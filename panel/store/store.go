@@ -208,12 +208,25 @@ func (s *Store) GetServer(ctx context.Context, userID, id int64) (Server, error)
 	return scanServer(s.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers WHERE id=$1 AND user_id=$2`, id, userID))
 }
 
+// DeleteServer removes a server. Its local backups go with it, since they
+// were on its disk; backups in a bucket stay, without a server.
 func (s *Store) DeleteServer(ctx context.Context, userID, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM servers WHERE id=$1 AND user_id=$2`, id, userID)
-	if err == nil && tag.RowsAffected() == 0 {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM backups WHERE server_id=$1 AND user_id=$2 AND storage='local'`, id, userID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM servers WHERE id=$1 AND user_id=$2`, id, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return err
+	return tx.Commit(ctx)
 }
 
 // ResetInstallToken replaces the install token of a server that has not been

@@ -128,17 +128,33 @@ func (a *API) handleTestDestination(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// checkStorage writes a small object, reads it back and deletes it.
-func checkStorage(ctx context.Context, st protocol.S3Storage) error {
+func s3Client(st protocol.S3Storage) (*minio.Client, error) {
 	lookup := minio.BucketLookupAuto
 	if st.PathStyle {
 		lookup = minio.BucketLookupPath
 	}
-	c, err := minio.New(st.Endpoint, &minio.Options{
+	return minio.New(st.Endpoint, &minio.Options{
 		Creds: s3creds.NewStaticV4(st.AccessKey, st.SecretKey, ""), Secure: st.Secure, Region: st.Region, BucketLookup: lookup,
 	})
+}
+
+// checkStorage does what servers do with a bucket: checks it exists, lists
+// it, writes a small object, reads it back and deletes it.
+func checkStorage(ctx context.Context, st protocol.S3Storage) error {
+	c, err := s3Client(st)
 	if err != nil {
 		return err
+	}
+	if ok, err := c.BucketExists(ctx, st.Bucket); err != nil {
+		return fmt.Errorf("reaching the bucket failed: %s", minio.ToErrorResponse(err).Message+orErr(err))
+	} else if !ok {
+		return fmt.Errorf("there is no bucket %s at %s", st.Bucket, st.Endpoint)
+	}
+	for obj := range c.ListObjects(ctx, st.Bucket, minio.ListObjectsOptions{Prefix: st.Key("", ""), MaxKeys: 1}) {
+		if obj.Err != nil {
+			return fmt.Errorf("listing the bucket failed (backups are deleted by listing them): %s", minio.ToErrorResponse(obj.Err).Message+orErr(obj.Err))
+		}
+		break
 	}
 	suffix := make([]byte, 6)
 	rand.Read(suffix)
@@ -163,6 +179,69 @@ func checkStorage(ctx context.Context, st protocol.S3Storage) error {
 		return fmt.Errorf("reading the test file back failed: %w", err)
 	}
 	return nil
+}
+
+// deleteFromStorage removes the objects under one backup's location, which
+// ends in the backup's own folder name, so nothing else can match.
+func deleteFromStorage(ctx context.Context, st protocol.S3Storage, location string) error {
+	if _, _, err := protocol.ParseBackupLocation(location); err != nil {
+		return err
+	}
+	c, err := s3Client(st)
+	if err != nil {
+		return err
+	}
+	for obj := range c.ListObjects(ctx, st.Bucket, minio.ListObjectsOptions{Prefix: st.Key(location, ""), Recursive: true}) {
+		if obj.Err != nil {
+			return obj.Err
+		}
+		if err := c.RemoveObject(ctx, st.Bucket, obj.Key, minio.RemoveObjectOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// destinationWithSecret is a destination with its secret key, for the panel's
+// own use of the bucket.
+func (a *API) destinationWithSecret(ctx context.Context, userID, id int64) (protocol.S3Storage, error) {
+	d, err := a.store.GetDestination(ctx, userID, id)
+	if err != nil {
+		return protocol.S3Storage{}, err
+	}
+	sealed, err := a.store.DestinationSecret(ctx, id)
+	if err != nil {
+		return protocol.S3Storage{}, err
+	}
+	secret, err := a.cfg.Secrets.Open(sealed)
+	if err != nil {
+		return protocol.S3Storage{}, err
+	}
+	st := *destinationStorage(d)
+	st.SecretKey = string(secret)
+	return st, nil
+}
+
+func (a *API) handleListDestinationBackups(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "storage not found")
+		return
+	}
+	ctx, userID := r.Context(), userFrom(r).ID
+	if _, err := a.store.GetDestination(ctx, userID, id); isNotFound(err) {
+		writeError(w, http.StatusNotFound, "storage not found")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	backups, err := a.store.ListDestinationBackups(ctx, userID, id, 500)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backups": backups})
 }
 
 func orErr(err error) string {

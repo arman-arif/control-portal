@@ -72,6 +72,7 @@ export const api = {
   createDestination: (body) => request('POST', '/api/storage-destinations', body),
   testDestination: (body) => request('POST', '/api/storage-destinations/test', body),
   deleteDestination: (id) => request('DELETE', `/api/storage-destinations/${id}`),
+  destinationBackups: (id) => request('GET', `/api/storage-destinations/${id}/backups`),
   restoreBackup: (id, body) => request('POST', `/api/backups/${id}/restore`, body),
   setRepository: (id, repoUrl, branch, installationId) =>
     request('PUT', `/api/sites/${id}/repository`, { repo_url: repoUrl, branch, installation_id: installationId ?? null }),

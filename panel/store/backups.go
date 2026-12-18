@@ -23,8 +23,10 @@ const (
 var ErrBackupPending = errors.New("a backup is already being made")
 
 type Backup struct {
-	ID         int64    `json:"id"`
-	ServerID   int64    `json:"server_id"`
+	ID int64 `json:"id"`
+	// ServerID is nil once the server was removed; only backups in a bucket
+	// are kept then.
+	ServerID   *int64   `json:"server_id"`
 	Kind       string   `json:"kind"`
 	SiteID     *int64   `json:"site_id"`
 	DatabaseID *int64   `json:"database_id"`
@@ -231,6 +233,19 @@ func (s *Store) RestoreFinished(ctx context.Context, id int64, ok bool) error {
 	}
 	_, err := s.db.Exec(ctx, `UPDATE backups SET restored_at=now() WHERE id=$1`, id)
 	return err
+}
+
+// MarkBackupDeleting marks a backup in a bucket as being deleted, for the
+// panel to delete its objects itself.
+func (s *Store) MarkBackupDeleting(ctx context.Context, userID, id int64) (Backup, error) {
+	return scanBackup(s.db.QueryRow(ctx, `UPDATE backups SET status='deleting', error=''
+		WHERE id=$1 AND user_id=$2 AND status IN ('ready', 'failed') AND `+restoreIdle+` RETURNING `+backupCols, id, userID))
+}
+
+// ListDestinationBackups lists the backups in a bucket, including those whose
+// server was removed.
+func (s *Store) ListDestinationBackups(ctx context.Context, userID, destinationID int64, limit int) ([]Backup, error) {
+	return s.queryBackups(ctx, `SELECT `+backupCols+` FROM backups WHERE user_id=$1 AND destination_id=$2 ORDER BY id DESC LIMIT $3`, userID, destinationID, limit)
 }
 
 // BackupDeleteFailed puts a backup back as it was when deleting it failed,

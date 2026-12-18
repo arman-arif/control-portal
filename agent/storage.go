@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -20,7 +21,7 @@ import (
 // this server, or a key prefix in an S3-compatible bucket.
 type backupFiles interface {
 	// prepare makes room for a new backup.
-	prepare() error
+	prepare(ctx context.Context) error
 	// create starts a new file; it is complete once Close returns nil.
 	create(ctx context.Context, name string) (io.WriteCloser, error)
 	open(ctx context.Context, name string) (io.ReadCloser, error)
@@ -63,7 +64,7 @@ type localFiles struct {
 func (l localFiles) local() bool    { return true }
 func (l localFiles) String() string { return l.shown }
 
-func (l localFiles) prepare() error { return makeBackupDir(l.dir) }
+func (l localFiles) prepare(context.Context) error { return makeBackupDir(l.dir) }
 
 // create writes to a temporary name and renames on Close, so a file is
 // never seen half written.
@@ -146,9 +147,12 @@ func (s s3Files) String() string {
 	return "s3://" + s.st.Bucket + "/" + strings.TrimSuffix(s.st.Key(s.location, ""), "/")
 }
 
-// prepare makes sure the bucket is reachable before anything is archived.
-func (s s3Files) prepare() error {
-	ok, err := s.c.BucketExists(context.Background(), s.st.Bucket)
+// prepare makes sure the bucket is reachable before anything is archived,
+// and gives up soon on an endpoint that doesn't answer.
+func (s s3Files) prepare(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ok, err := s.c.BucketExists(ctx, s.st.Bucket)
 	if err != nil {
 		return fmt.Errorf("reaching the bucket %s at %s: %w", s.st.Bucket, s.st.Endpoint, err)
 	}

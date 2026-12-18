@@ -93,8 +93,8 @@ func restoreSteps(r protocol.BackupRestore) []step {
 		return []step{{title: "open the backup", fn: func(context.Context, io.Writer) error { return err }}}
 	}
 	files := map[string]protocol.BackupFile{}
-	steps := []step{{title: "read the backup's manifest", fn: func(context.Context, io.Writer) error {
-		m, err := readManifest(context.Background(), store)
+	steps := []step{{title: "read the backup's manifest", fn: func(ctx context.Context, _ io.Writer) error {
+		m, err := readManifest(ctx, store)
 		if err != nil {
 			return err
 		}
@@ -114,10 +114,10 @@ func restoreSteps(r protocol.BackupRestore) []step {
 		return nil
 	}}}
 	if len(r.Databases) > 0 {
-		steps = append(steps, step{title: "check the database dumps", fn: func(_ context.Context, out io.Writer) error {
+		steps = append(steps, step{title: "check the database dumps", fn: func(ctx context.Context, out io.Writer) error {
 			for _, d := range r.Databases {
 				f := files[protocol.BackupDumpName(d.Name)]
-				if err := checkFile(context.Background(), store, f); err != nil {
+				if err := checkFile(ctx, store, f); err != nil {
 					return err
 				}
 				fmt.Fprintf(out, "%s: %s, checksum matches\n", f.Name, formatBytes(f.Size))

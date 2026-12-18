@@ -139,8 +139,8 @@ func makeBackup(ctx context.Context, send sendFunc, id string, b protocol.Backup
 			return checkBackupSpace(ctx, out, b)
 		}})
 	}
-	steps = append(steps, step{title: "prepare " + files.String(), fn: func(context.Context, io.Writer) error {
-		if err := files.prepare(); err != nil {
+	steps = append(steps, step{title: "prepare " + files.String(), fn: func(ctx context.Context, _ io.Writer) error {
+		if err := files.prepare(ctx); err != nil {
 			return err
 		}
 		created = true
@@ -185,7 +185,10 @@ func makeBackup(ctx context.Context, send sendFunc, id string, b protocol.Backup
 	}})
 	res := runSteps(ctx, send, id, steps)
 	if !res.OK && created {
-		files.remove(context.Background(), io.Discard)
+		// The job's own context may have run out; cleaning up gets its own.
+		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		files.remove(cctx, io.Discard)
+		cancel()
 	}
 	return m, res
 }

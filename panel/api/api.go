@@ -33,7 +33,9 @@ type Config struct {
 	GitHubAPI      string // https://api.github.com unless set (for tests)
 	// CheckStorage tests a backup bucket from the panel; tests replace it.
 	CheckStorage func(context.Context, protocol.S3Storage) error
-	GitHubWeb    string // https://github.com unless set (for tests)
+	// DeleteFromStorage removes one backup from a bucket; tests replace it.
+	DeleteFromStorage func(ctx context.Context, st protocol.S3Storage, location string) error
+	GitHubWeb         string // https://github.com unless set (for tests)
 }
 
 type API struct {
@@ -51,6 +53,9 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	}
 	if cfg.CheckStorage == nil {
 		cfg.CheckStorage = checkStorage
+	}
+	if cfg.DeleteFromStorage == nil {
+		cfg.DeleteFromStorage = deleteFromStorage
 	}
 	if cfg.GitHubWeb == "" {
 		cfg.GitHubWeb = "https://github.com"
@@ -141,6 +146,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/storage-destinations", a.requireUser(a.handleCreateDestination))
 	mux.Handle("POST /api/storage-destinations/test", a.requireUser(a.handleTestDestination))
 	mux.Handle("DELETE /api/storage-destinations/{id}", a.requireUser(a.handleDeleteDestination))
+	mux.Handle("GET /api/storage-destinations/{id}/backups", a.requireUser(a.handleListDestinationBackups))
 	mux.Handle("DELETE /api/backups/{id}", a.requireUser(a.handleDeleteBackup))
 	mux.Handle("POST /api/backups/{id}/restore", a.requireUser(a.handleRestoreBackup))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))

@@ -23,9 +23,9 @@ type memFiles struct {
 	location string
 }
 
-func (m memFiles) local() bool    { return false }
-func (m memFiles) String() string { return "mem://" + m.location }
-func (m memFiles) prepare() error { return nil }
+func (m memFiles) local() bool                   { return false }
+func (m memFiles) String() string                { return "mem://" + m.location }
+func (m memFiles) prepare(context.Context) error { return nil }
 
 func (m memFiles) create(_ context.Context, name string) (io.WriteCloser, error) {
 	return &memWriter{m: m, key: m.location + "/" + name}, nil

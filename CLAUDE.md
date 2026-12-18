@@ -61,7 +61,7 @@ gofmt -l .                             # must print nothing
 cd web && npm run build                # the only frontend check; there is no JS test runner or linter
 ```
 
-API and store tests skip without `KEEL_TEST_DATABASE_URL`. Each test creates and drops its own `keel_test_<timestamp>` schema.
+API and store tests skip without `KEEL_TEST_DATABASE_URL`; the agent's S3 tests skip without `KEEL_TEST_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY` and `_SECRET_KEY` (`scripts/lxc-dev.sh s3` prints them). Each test creates and drops its own `keel_test_<timestamp>` schema.
 
 ## Git workflow
 

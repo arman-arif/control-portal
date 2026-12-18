@@ -15,7 +15,15 @@ import (
 const testSecret = "s3cretKEYvalue/abc+123"
 
 func TestBackupStorage(t *testing.T) {
+	var deleted []string
 	srv := newTestServer(t, func(cfg *Config) {
+		cfg.DeleteFromStorage = func(_ context.Context, st protocol.S3Storage, location string) error {
+			if st.SecretKey != testSecret {
+				return errors.New("wrong secret")
+			}
+			deleted = append(deleted, location)
+			return nil
+		}
 		cfg.CheckStorage = func(_ context.Context, st protocol.S3Storage) error {
 			if st.Bucket == "missing" {
 				return errors.New("writing a test file failed: The specified bucket does not exist")
@@ -131,13 +139,50 @@ func TestBackupStorage(t *testing.T) {
 		t.Fatalf("restore got %+v", rp)
 	}
 	agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{OK: true})
-	eventually(t, func() bool { return c.do("DELETE", fmt.Sprintf("/api/backups/%d", b.ID), nil, nil) == 202 })
-	envID, job = agent.readJob(t)
-	p = protocol.Backup{}
-	json.Unmarshal(job.Params, &p)
-	if job.Action != protocol.ActionBackupDelete || p.Storage == nil || p.Storage.SecretKey != testSecret || p.Location != b.Location {
-		t.Fatalf("delete got %+v", p)
+
+	// A failed backup is dropped without reaching for the bucket, which may
+	// be what failed.
+	c.do("POST", siteBackups, map[string]any{"destination_id": d.ID}, nil)
+	envID, _ = agent.readJob(t)
+	agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{Error: "reaching the bucket: context deadline exceeded"})
+	eventually(t, func() bool {
+		c.do("GET", siteBackups, nil, &view)
+		return len(view.Backups) == 2 && view.Backups[0].Status == store.BackupFailed
+	})
+	if code := c.do("DELETE", fmt.Sprintf("/api/backups/%d", view.Backups[0].ID), nil, nil); code != 200 || len(deleted) != 0 {
+		t.Fatalf("delete failed backup = %d, storage calls %v", code, deleted)
 	}
-	agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{OK: true})
-	eventually(t, func() bool { return c.do("DELETE", fmt.Sprintf("/api/storage-destinations/%d", d.ID), nil, nil) == 204 })
+
+	// Removing the server keeps the backups in the bucket: they are listed
+	// under their storage, can be deleted, and can't be restored here.
+	c.do("POST", siteBackups, map[string]any{"destination_id": d.ID}, nil)
+	envID, _ = agent.readJob(t)
+	agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{OK: true, Result: manifest})
+	eventually(t, func() bool {
+		c.do("GET", siteBackups, nil, &view)
+		return len(view.Backups) == 2 && view.Backups[0].Status == store.BackupReady
+	})
+	if code := c.do("DELETE", fmt.Sprintf("/api/servers/%d", sid), nil, nil); code != 204 {
+		t.Fatalf("remove server = %d", code)
+	}
+	var kept struct{ Backups []store.Backup }
+	c.do("GET", fmt.Sprintf("/api/storage-destinations/%d/backups", d.ID), nil, &kept)
+	if len(kept.Backups) != 2 || kept.Backups[0].ServerID != nil || kept.Backups[0].SiteID != nil {
+		t.Fatalf("backups after the server was removed: %+v", kept.Backups)
+	}
+	if code := c.do("POST", fmt.Sprintf("/api/backups/%d/restore", kept.Backups[0].ID), map[string]any{"confirm": "example.com", "files": true}, nil); code != 409 {
+		t.Fatalf("restore without its server = %d", code)
+	}
+	// The panel deletes them from the bucket itself, with the secret.
+	for _, kb := range kept.Backups {
+		if code := c.do("DELETE", fmt.Sprintf("/api/backups/%d", kb.ID), nil, nil); code != 200 {
+			t.Fatalf("delete from storage = %d", code)
+		}
+	}
+	if len(deleted) != 2 || deleted[1] != b.Location {
+		t.Fatalf("deleted %v", deleted)
+	}
+	if code := c.do("DELETE", fmt.Sprintf("/api/storage-destinations/%d", d.ID), nil, nil); code != 204 {
+		t.Fatalf("remove empty storage = %d", code)
+	}
 }

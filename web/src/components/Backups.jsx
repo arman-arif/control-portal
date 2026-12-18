@@ -5,7 +5,6 @@ import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
 import { JobLog } from './Jobs.jsx'
 import { formatBytes, timeAgo } from '../format.js'
-import { storageLabel } from './Storage.jsx'
 
 const statusStyles = {
   running: 'bg-indigo-50 text-indigo-700',
@@ -17,6 +16,8 @@ const statusStyles = {
 function BackupStatus({ status }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusStyles[status] || ''}`}>{status}</span>
 }
+
+export const storageLabel = (d) => `${d.name} (${d.bucket}${d.prefix ? '/' + d.prefix : ''})`
 
 const useDestinations = () => usePolling(() => api.destinations(), 60000).data
 
@@ -49,7 +50,7 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
   const [error, setError] = useState('')
 
   const remove = async (b) => {
-    if (!confirm(`Delete the backup from ${new Date(b.created_at).toLocaleString()}? Its files are removed from the server.`)) return
+    if (!confirm(`Delete the backup from ${new Date(b.created_at).toLocaleString()}? Its files are removed from the ${b.storage === 's3' ? 'storage' : 'server'}.`)) return
     setError('')
     try {
       await api.deleteBackup(b.id)
@@ -114,7 +115,7 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
               <Button
                 variant="danger"
                 className="ml-auto px-2.5 py-1 text-xs"
-                disabled={!online || b.status === 'running' || b.status === 'deleting' || restoring(b)}
+                disabled={(!online && b.storage !== 's3') || b.status === 'running' || b.status === 'deleting' || restoring(b)}
                 onClick={() => remove(b)}
               >
                 Delete
@@ -135,7 +136,13 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
                     </>
                   )}
                 </p>
-                {b.status === 'ready' && !restoring(b) && <RestoreForm backup={b} online={online} onDone={onChange} />}
+                {b.status === 'ready' && !restoring(b) && b.server_id !== null && <RestoreForm backup={b} online={online} onDone={onChange} />}
+                {b.server_id === null && (
+                  <p className="text-xs text-slate-500">
+                    The server this backup came from was removed. A backup is restored onto its own server, so this one can only be deleted
+                    here, or downloaded from the bucket by hand.
+                  </p>
+                )}
                 {b.restore_job_id && (
                   <div className="space-y-1">
                     <h3 className="text-xs font-medium text-slate-500">Latest restore</h3>
