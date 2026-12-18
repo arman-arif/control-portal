@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -43,6 +44,31 @@ if ! mv -- "$2" "$1"; then
 fi`
 )
 
+// envRewriteScript points a restored .env at other databases. $1 is the site
+// folder, $2 the renames as "from=to" words; the user and password come in
+// the environment, never on the command line, where other users could see
+// them. Only DB_DATABASE (when it names a renamed database), DB_USERNAME and
+// DB_PASSWORD lines change.
+const envRewriteScript = `set -e
+f="$1/.env"
+[ -f "$f" ] || { echo "no .env to change"; exit 0; }
+tmp=$(mktemp "$1/.env.keel-XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+awk -v renames="$2" '
+BEGIN { n = split(renames, r, " "); for (i = 1; i <= n; i++) { split(r[i], kv, "="); map[kv[1]] = kv[2] } }
+/^DB_DATABASE=/ {
+	v = substr($0, 13); q = substr(v, 1, 1)
+	if (q == "\"" || q == "\047") { v = substr(v, 2, length(v) - 2) }
+	if (v in map) { print "DB_DATABASE=" map[v]; next }
+}
+/^DB_USERNAME=/ { print "DB_USERNAME=" ENVIRON["KEEL_DB_USER"]; next }
+/^DB_PASSWORD=/ { print "DB_PASSWORD=" ENVIRON["KEEL_DB_PASSWORD"]; next }
+{ print }' "$f" > "$tmp"
+chmod 640 "$tmp"
+mv -f "$tmp" "$f"
+trap - EXIT
+echo "pointed .env at the staging databases"`
+
 // Commands a restore runs, replaceable in tests.
 var (
 	siteScriptCommand = func(ctx context.Context, s protocol.Site, script string, args ...string) (*exec.Cmd, error) {
@@ -71,6 +97,11 @@ func runRestoreJob(ctx context.Context, send sendFunc, id string, raw json.RawMe
 	}
 	if err := r.Validate(); err != nil {
 		return protocol.JobResult{Error: err.Error()}
+	}
+	if r.Env != nil {
+		if err := r.Env.Validate(true); err != nil {
+			return protocol.JobResult{Error: err.Error()}
+		}
 	}
 	if len(r.Databases) > 0 {
 		inv, err := collectInventory(ctx)
@@ -158,6 +189,12 @@ func restoreSteps(r protocol.BackupRestore) []step {
 				}
 				return ensureRestoredSiteDirs(out, s)
 			}})
+		if r.Env != nil {
+			env := *r.Env
+			steps = append(steps, step{title: "change the database settings in .env", fn: func(ctx context.Context, out io.Writer) error {
+				return rewriteEnv(ctx, out, s, env)
+			}})
+		}
 	}
 	for _, d := range r.Databases {
 		steps = append(steps, step{title: "restore the database " + d.Into + " from " + protocol.BackupDumpName(d.Name), fn: func(ctx context.Context, out io.Writer) error {
@@ -166,6 +203,27 @@ func restoreSteps(r protocol.BackupRestore) []step {
 		}})
 	}
 	return steps
+}
+
+func rewriteEnv(ctx context.Context, out io.Writer, s protocol.Site, e protocol.EnvDBRewrite) error {
+	renames := make([]string, 0, len(e.Renames))
+	for from, to := range e.Renames {
+		renames = append(renames, from+"="+to)
+	}
+	sort.Strings(renames)
+	cmd, err := siteScriptCommand(ctx, s, envRewriteScript, rooted(s.Dir()), strings.Join(renames, " "))
+	if err != nil {
+		return err
+	}
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "KEEL_DB_USER="+e.User, "KEEL_DB_PASSWORD="+e.Password)
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("changing .env: %w", err)
+	}
+	return nil
 }
 
 func readManifest(ctx context.Context, store backupFiles) (protocol.BackupManifest, error) {

@@ -42,19 +42,23 @@ type Site struct {
 	DeployKey     string  `json:"deploy_key"`
 	UserID        int64   `json:"-"`
 	// GitHubInstallationID is set when the site deploys through the GitHub App.
-	GitHubInstallationID *int64    `json:"github_installation_id"`
-	Status               string    `json:"status"`
-	Error                string    `json:"error"`
-	CreatedAt            time.Time `json:"created_at"`
+	GitHubInstallationID *int64 `json:"github_installation_id"`
+	// StagingOf is the live site of a staging copy.
+	StagingOf *int64 `json:"staging_of"`
+	// StagingJobID is the latest copy or push of a staging site.
+	StagingJobID *int64    `json:"staging_job_id"`
+	Status       string    `json:"status"`
+	Error        string    `json:"error"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 const siteCols = `id, server_id, domain, aliases, unix_user, web_dir, php_version, ssl, acme_email, status, error, created_at,
-	repo_url, branch, deploy_script, deploy_timeout, deploy_key, user_id, github_installation_id`
+	repo_url, branch, deploy_script, deploy_timeout, deploy_key, user_id, github_installation_id, staging_of, staging_job_id`
 
 func scanSite(row pgx.Row) (Site, error) {
 	var s Site
 	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Aliases, &s.SystemUser, &s.WebDir, &s.PHPVersion, &s.SSL, &s.ACMEEmail, &s.Status, &s.Error, &s.CreatedAt,
-		&s.RepoURL, &s.Branch, &s.DeployScript, &s.DeployTimeout, &s.DeployKey, &s.UserID, &s.GitHubInstallationID)
+		&s.RepoURL, &s.Branch, &s.DeployScript, &s.DeployTimeout, &s.DeployKey, &s.UserID, &s.GitHubInstallationID, &s.StagingOf, &s.StagingJobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -271,4 +275,21 @@ func (s *Store) listDeployments(ctx context.Context, where string, args ...any) 
 func (s *Store) SetDeploymentCommit(ctx context.Context, jobID int64, sha, message string) error {
 	_, err := s.db.Exec(ctx, `UPDATE deployments SET commit_sha=$2, commit_message=$3 WHERE job_id=$1`, jobID, sha, message)
 	return err
+}
+
+// SetStagingJob records the latest copy or push job of a staging site.
+func (s *Store) SetStagingJob(ctx context.Context, siteID, jobID int64) error {
+	_, err := s.db.Exec(ctx, `UPDATE sites SET staging_job_id=$2 WHERE id=$1`, siteID, jobID)
+	return err
+}
+
+// SetStagingOf marks a site as the staging copy of another.
+func (s *Store) SetStagingOf(ctx context.Context, siteID, liveID int64) error {
+	_, err := s.db.Exec(ctx, `UPDATE sites SET staging_of=$2 WHERE id=$1`, siteID, liveID)
+	return err
+}
+
+// StagingSites lists the staging copies of a site.
+func (s *Store) StagingSites(ctx context.Context, userID, liveID int64) ([]Site, error) {
+	return s.querySites(ctx, `SELECT `+siteCols+` FROM sites WHERE user_id=$1 AND staging_of=$2 ORDER BY domain`, userID, liveID)
 }

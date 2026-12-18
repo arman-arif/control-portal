@@ -218,13 +218,16 @@ func (f *fakeAgent) send(t *testing.T, typ, id string, v any) {
 	}
 }
 
-func eventually(t *testing.T, cond func() bool) {
+func eventually(t *testing.T, cond func() bool, debug ...func()) {
 	t.Helper()
 	for range 100 {
 		if cond() {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	for _, d := range debug {
+		d()
 	}
 	t.Fatal("condition not met in time")
 }

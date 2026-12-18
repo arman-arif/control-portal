@@ -108,3 +108,36 @@ func TestBackupRestoreValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvDBRewriteValidate(t *testing.T) {
+	site := &Site{Domain: "staging.example.com", SystemUser: "k_staging_example_com", WebDir: "public", PHPVersion: "8.3"}
+	loc := BackupLocation(1, BackupKindSite, "example.com", time.Now(), "00000000")
+	ok := BackupRestore{Location: loc, Site: site, Env: &EnvDBRewrite{Renames: map[string]string{"shop": "shop_stg"}, User: "stg7", UserID: 3}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Env.Validate(true); err == nil {
+		t.Fatal("accepted no password when one is needed")
+	}
+	withPassword := *ok.Env
+	withPassword.Password = "Abcdefghijklmnop1234"
+	if err := withPassword.Validate(true); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range map[string]*EnvDBRewrite{
+		"bad rename": {Renames: map[string]string{"shop": "Shop;drop"}, User: "stg7"},
+		"bad user":   {Renames: map[string]string{}, User: "x y"},
+	} {
+		r := ok
+		r.Env = e
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	noFiles := ok
+	noFiles.Site = nil
+	noFiles.Databases = []BackupDBTarget{{"shop", "shop_stg"}}
+	if err := noFiles.Validate(); err == nil {
+		t.Fatal("accepted a .env change without files")
+	}
+}
