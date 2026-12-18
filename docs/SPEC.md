@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts are done.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. The hosting part of milestone 4 is done: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts. The server tools are next, to be planned separately.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -85,12 +85,12 @@ Agree on scope and architecture.
 **This is v1.**
 
 ### Milestone 4: Hosting and power tools (the Cloudways and aaPanel parts)
-Hosting:
+Hosting (done, December 2026):
 - Scheduled backups of files and databases (local + S3-compatible storage), one-click restore
 - Staging copy of a site, push staging to live
 - Monitoring alerts (server offline, disk nearly full, high load, SSL expiring) by email
 
-Server tools:
+Server tools (not started):
 - File manager (browse, upload, edit, permissions)
 - Cron job manager
 - Firewall rules (UFW)
