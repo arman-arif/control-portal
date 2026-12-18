@@ -19,7 +19,7 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - Deploys: deploy a site from GitHub (a private repository through the site's own deploy key, or a public one) by hand or on every push through a signed webhook; an editable deploy script runs as the site user, with live logs and a history
 - GitHub App (optional): create one for your account or organization from Settings, then let sites deploy private repositories through it with short-lived tokens and a single webhook
 - Environment: edit a site's `.env` file from its page; it is read from and saved straight to the server, and Keel keeps no copy
-- Backups: back up a site (its folder, `.env` included, and the databases you choose for it) or a single database on demand. Backups are kept on the server in `/var/backups/keel`, readable only by root, so they share the site's disk (off-server storage comes next); a backup only starts if there is room for it. A file in the site folder that the site user can't read fails the backup, with the file named in the error. Backups of deleted sites and databases stay listed on the server's Backups tab until you delete them
+- Backups: back up a site (its folder, `.env` included, and the databases you choose for it) or a single database on demand. Backups are kept on the server in `/var/backups/keel`, readable only by root, so they share the site's disk (a backup only starts if there is room for it), or in S3-compatible storage (Amazon S3, R2, B2, Wasabi, MinIO…) added on the Settings page with a test button; its secret key is stored encrypted and only sent to a server with a backup job, and Keel doesn't encrypt backups, so keep the bucket private and use HTTPS (with plain HTTP, `.env` files and dumps cross the network unencrypted). Backups in storage outlive their server: after a server is removed they stay listed under the storage on the Settings page and can be deleted there. Restores go onto the server a backup came from. A file in the site folder that the site user can't read fails the backup, with the file named in the error. Backups of deleted sites and databases stay listed on the server's Backups tab until you delete them
 - Restore: put a backup back from its row, choosing the site's files (optionally keeping the current `.env`) and each database, after typing the site's domain or the database's name. Files newer than the backup are removed and each database is emptied and reloaded. The backup's checksums are checked first, so a damaged backup changes nothing; the site folder is only swapped once the files have unpacked; and a copy of each database is kept until it has loaded, so a failed load puts it back. A restore needs room for a second copy of the site and of each database. Files of a deleted site go back once a site with that domain exists again on the server
 
 ## Layout
@@ -151,6 +151,9 @@ scripts/lxc-dev.sh reset                 # destroy the VPS containers (keeps kee
 scripts/lxc-dev.sh pebble                # create keel-pebble; VPSes trust its endpoint
 eval "$(scripts/lxc-dev.sh env)"         # now also sets KEEL_ACME_SERVER; restart the panel
 scripts/lxc-dev.sh acme-host keel-vps-noble shop.keel.test www.shop.keel.test
+
+# S3-compatible backup storage: versitygw serves a folder over S3
+scripts/lxc-dev.sh s3                    # create keel-s3; prints what to enter under Settings, Backup storage
 ```
 
 Pebble validates challenges for real against the VPS, but its certificates come from a throwaway root, so use `curl -k --resolve shop.keel.test:443:<VPS IP>` to look at a site. `certbot renew --dry-run` on a VPS always asks Let's Encrypt's staging server, which can't reach `.test` names, so it fails there; real renewals use Pebble. Inside containers, CPU, load and disk show the host's figures. Any local or Docker PostgreSQL works just as well for the panel.
@@ -161,4 +164,7 @@ Pebble validates challenges for real against the VPS, but its certificates come 
 make test
 # also run the API tests against a real database:
 KEEL_TEST_DATABASE_URL=postgres://localhost/keel_test make test
+# and the agent's S3 tests against a bucket (scripts/lxc-dev.sh s3 makes one):
+KEEL_TEST_S3_ENDPOINT=10.0.3.65:7070 KEEL_TEST_S3_BUCKET=keel-backups \
+KEEL_TEST_S3_ACCESS_KEY=keel KEEL_TEST_S3_SECRET_KEY=keel-dev-secret make test
 ```

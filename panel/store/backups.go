@@ -23,22 +23,26 @@ const (
 var ErrBackupPending = errors.New("a backup is already being made")
 
 type Backup struct {
-	ID         int64           `json:"id"`
-	ServerID   int64           `json:"server_id"`
-	Kind       string          `json:"kind"`
-	SiteID     *int64          `json:"site_id"`
-	DatabaseID *int64          `json:"database_id"`
-	Label      string          `json:"label"`
-	Databases  []string        `json:"databases"`
-	Storage    string          `json:"storage"`
-	Location   string          `json:"location"`
-	Status     string          `json:"status"`
-	Size       int64           `json:"size"`
-	Manifest   json.RawMessage `json:"manifest,omitempty"`
-	Error      string          `json:"error"`
-	JobID      *int64          `json:"job_id"`
-	CreatedAt  time.Time       `json:"created_at"`
-	FinishedAt *time.Time      `json:"finished_at"`
+	ID int64 `json:"id"`
+	// ServerID is nil once the server was removed; only backups in a bucket
+	// are kept then.
+	ServerID   *int64   `json:"server_id"`
+	Kind       string   `json:"kind"`
+	SiteID     *int64   `json:"site_id"`
+	DatabaseID *int64   `json:"database_id"`
+	Label      string   `json:"label"`
+	Databases  []string `json:"databases"`
+	Storage    string   `json:"storage"`
+	// DestinationID is the bucket of a backup whose Storage is s3.
+	DestinationID *int64          `json:"destination_id"`
+	Location      string          `json:"location"`
+	Status        string          `json:"status"`
+	Size          int64           `json:"size"`
+	Manifest      json.RawMessage `json:"manifest,omitempty"`
+	Error         string          `json:"error"`
+	JobID         *int64          `json:"job_id"`
+	CreatedAt     time.Time       `json:"created_at"`
+	FinishedAt    *time.Time      `json:"finished_at"`
 	// The latest restore: its job, that job's status, and when a restore
 	// last succeeded.
 	RestoreJobID  *int64     `json:"restore_job_id"`
@@ -50,7 +54,7 @@ type Backup struct {
 // ErrRestorePending means the backup is being restored already.
 var ErrRestorePending = errors.New("this backup is already being restored")
 
-const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, location, status, size, manifest, error, job_id, created_at, finished_at,
+const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, destination_id, location, status, size, manifest, error, job_id, created_at, finished_at,
 	restore_job_id, (SELECT j.status FROM jobs j WHERE j.id = restore_job_id), (SELECT j.error FROM jobs j WHERE j.id = restore_job_id), restored_at`
 
 // restoreIdle is true while a backup isn't being restored.
@@ -58,7 +62,7 @@ const restoreIdle = `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = restore_job_i
 
 func scanBackup(row pgx.Row) (Backup, error) {
 	var b Backup
-	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.Location,
+	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.DestinationID, &b.Location,
 		&b.Status, &b.Size, &b.Manifest, &b.Error, &b.JobID, &b.CreatedAt, &b.FinishedAt,
 		&b.RestoreJobID, &b.RestoreStatus, &b.RestoreError, &b.RestoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -93,6 +97,8 @@ type NewBackup struct {
 	Label      string
 	Databases  []string
 	Location   string
+	// DestinationID puts the backup in a bucket instead of on the server.
+	DestinationID *int64
 }
 
 // CreateBackupJob records a backup and queues the job that makes it, in one
@@ -106,9 +112,13 @@ func (s *Store) CreateBackupJob(ctx context.Context, userID int64, nb NewBackup,
 	if nb.Databases == nil {
 		nb.Databases = []string{}
 	}
-	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups(user_id, server_id, kind, site_id, database_id, label, databases, location)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+backupCols,
-		userID, nb.ServerID, nb.Kind, nb.SiteID, nb.DatabaseID, nb.Label, nb.Databases, nb.Location))
+	storage := "local"
+	if nb.DestinationID != nil {
+		storage = "s3"
+	}
+	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups(user_id, server_id, kind, site_id, database_id, label, databases, location, storage, destination_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+backupCols,
+		userID, nb.ServerID, nb.Kind, nb.SiteID, nb.DatabaseID, nb.Label, nb.Databases, nb.Location, storage, nb.DestinationID))
 	switch uniqueViolation(err) {
 	case "backups_one_running_site_idx", "backups_one_running_database_idx":
 		return Backup{}, Job{}, ErrBackupPending
@@ -223,6 +233,19 @@ func (s *Store) RestoreFinished(ctx context.Context, id int64, ok bool) error {
 	}
 	_, err := s.db.Exec(ctx, `UPDATE backups SET restored_at=now() WHERE id=$1`, id)
 	return err
+}
+
+// MarkBackupDeleting marks a backup in a bucket as being deleted, for the
+// panel to delete its objects itself.
+func (s *Store) MarkBackupDeleting(ctx context.Context, userID, id int64) (Backup, error) {
+	return scanBackup(s.db.QueryRow(ctx, `UPDATE backups SET status='deleting', error=''
+		WHERE id=$1 AND user_id=$2 AND status IN ('ready', 'failed') AND `+restoreIdle+` RETURNING `+backupCols, id, userID))
+}
+
+// ListDestinationBackups lists the backups in a bucket, including those whose
+// server was removed.
+func (s *Store) ListDestinationBackups(ctx context.Context, userID, destinationID int64, limit int) ([]Backup, error) {
+	return s.queryBackups(ctx, `SELECT `+backupCols+` FROM backups WHERE user_id=$1 AND destination_id=$2 ORDER BY id DESC LIMIT $3`, userID, destinationID, limit)
 }
 
 // BackupDeleteFailed puts a backup back as it was when deleting it failed,

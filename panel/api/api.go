@@ -31,7 +31,11 @@ type Config struct {
 	ACMEServer     string // ACME directory for site certificates; empty for Let's Encrypt
 	Secrets        *secrets.Box
 	GitHubAPI      string // https://api.github.com unless set (for tests)
-	GitHubWeb      string // https://github.com unless set (for tests)
+	// CheckStorage tests a backup bucket from the panel; tests replace it.
+	CheckStorage func(context.Context, protocol.S3Storage) error
+	// DeleteFromStorage removes one backup from a bucket; tests replace it.
+	DeleteFromStorage func(ctx context.Context, st protocol.S3Storage, location string) error
+	GitHubWeb         string // https://github.com unless set (for tests)
 }
 
 type API struct {
@@ -47,6 +51,12 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	if cfg.GitHubAPI == "" {
 		cfg.GitHubAPI = "https://api.github.com"
 	}
+	if cfg.CheckStorage == nil {
+		cfg.CheckStorage = checkStorage
+	}
+	if cfg.DeleteFromStorage == nil {
+		cfg.DeleteFromStorage = deleteFromStorage
+	}
 	if cfg.GitHubWeb == "" {
 		cfg.GitHubWeb = "https://github.com"
 	}
@@ -60,8 +70,11 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 		a.backupJobFinished(ctx, job)
 	}
 	a.jobs.Prepare = func(ctx context.Context, job store.Job) (json.RawMessage, error) {
-		if job.Action == protocol.ActionSiteDeploy {
+		switch job.Action {
+		case protocol.ActionSiteDeploy:
 			return a.prepareDeploy(ctx, job)
+		case protocol.ActionBackupCreate, protocol.ActionBackupDelete, protocol.ActionBackupRestore:
+			return a.prepareBackupJob(ctx, job)
 		}
 		return a.prepareJob(ctx, job)
 	}
@@ -129,6 +142,11 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/databases/{id}/backups", a.requireUser(a.handleListDatabaseBackups))
 	mux.Handle("POST /api/databases/{id}/backups", a.requireUser(a.handleCreateDatabaseBackup))
 	mux.Handle("GET /api/servers/{id}/backups", a.requireUser(a.handleListServerBackups))
+	mux.Handle("GET /api/storage-destinations", a.requireUser(a.handleListDestinations))
+	mux.Handle("POST /api/storage-destinations", a.requireUser(a.handleCreateDestination))
+	mux.Handle("POST /api/storage-destinations/test", a.requireUser(a.handleTestDestination))
+	mux.Handle("DELETE /api/storage-destinations/{id}", a.requireUser(a.handleDeleteDestination))
+	mux.Handle("GET /api/storage-destinations/{id}/backups", a.requireUser(a.handleListDestinationBackups))
 	mux.Handle("DELETE /api/backups/{id}", a.requireUser(a.handleDeleteBackup))
 	mux.Handle("POST /api/backups/{id}/restore", a.requireUser(a.handleRestoreBackup))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
