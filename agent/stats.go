@@ -145,9 +145,17 @@ func (c *statsCollector) Collect() (protocol.Stats, error) {
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs("/", &fs); err == nil {
-		bs := uint64(fs.Bsize)
-		s.DiskTotal = fs.Blocks * bs
-		s.DiskUsed = (fs.Blocks - fs.Bfree) * bs
+		s.DiskTotal, s.DiskUsed = diskUsage(fs)
 	}
 	return s, nil
+}
+
+// diskUsage returns the size and use of a filesystem as df counts them. The
+// blocks reserved for root (5% on ext4) are left out of the size: services
+// such as MySQL run as other users and fail once the rest is used, so the
+// disk must show as full at that point, not at 95%.
+func diskUsage(fs syscall.Statfs_t) (total, used uint64) {
+	bs := uint64(fs.Bsize)
+	used = (fs.Blocks - fs.Bfree) * bs
+	return used + fs.Bavail*bs, used
 }

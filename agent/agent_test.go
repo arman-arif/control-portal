@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"syscall"
 	"testing"
 	"unicode/utf8"
 
@@ -51,6 +52,20 @@ func TestParseLoadAndUptime(t *testing.T) {
 	up, err := parseUptime("3600.42 100.00\n")
 	if err != nil || up != 3600 {
 		t.Fatalf("uptime = %v %v", up, err)
+	}
+}
+
+// Roughly this machine's disk: 453 GB, of which 23 GB is reserved for root
+// and 8 GB is left for everyone else. Keel must count it as df does.
+func TestDiskUsageLeavesOutRootReserve(t *testing.T) {
+	const gb = 1 << 30
+	fs := syscall.Statfs_t{Bsize: 4096, Blocks: 453 * gb / 4096, Bfree: 31 * gb / 4096, Bavail: 8 * gb / 4096}
+	total, used := diskUsage(fs)
+	if used != 422*gb || total != 430*gb {
+		t.Fatalf("total %d GB, used %d GB", total/gb, used/gb)
+	}
+	if pct := used * 100 / total; pct != 98 {
+		t.Fatalf("%d%% used, want 98%% as df shows", pct)
 	}
 }
 
