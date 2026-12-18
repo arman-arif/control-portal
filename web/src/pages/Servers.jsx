@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
-import { Button, Card, ErrorNote, Meter, Spinner, StatusDot } from '../components/ui.jsx'
+import { ButtonLink, Card, ErrorNote, Meter, Spinner, StatusDot } from '../components/ui.jsx'
 import { percent, timeAgo } from '../format.js'
 
 export default function Servers() {
@@ -11,9 +11,7 @@ export default function Servers() {
     <div>
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight">Servers</h1>
-        <Link to="/servers/new">
-          <Button>Add server</Button>
-        </Link>
+        <ButtonLink to="/servers/new">Add server</ButtonLink>
       </div>
       <ErrorNote>{error?.message}</ErrorNote>
       {!servers && !error && <Spinner />}
@@ -21,9 +19,9 @@ export default function Servers() {
         <Card className="p-10 text-center">
           <h2 className="font-medium">No servers yet</h2>
           <p className="mt-1 text-sm text-slate-500">Link a fresh Ubuntu server with a single command.</p>
-          <Link to="/servers/new" className="mt-4 inline-block">
-            <Button>Add your first server</Button>
-          </Link>
+          <ButtonLink to="/servers/new" className="mt-4">
+            Add your first server
+          </ButtonLink>
         </Card>
       )}
       {servers?.length > 0 && (

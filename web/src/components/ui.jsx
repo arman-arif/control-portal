@@ -1,5 +1,6 @@
 // Small hand-built UI pieces shared by the pages.
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 const buttonStyles = {
   primary: 'bg-indigo-600 text-white hover:bg-indigo-500 disabled:bg-indigo-300',
@@ -7,13 +8,17 @@ const buttonStyles = {
   danger: 'bg-white text-red-600 ring-1 ring-inset ring-red-200 hover:bg-red-50 disabled:text-red-300',
 }
 
+const buttonBase =
+  'inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium shadow-sm transition-colors disabled:cursor-not-allowed'
+
 export function Button({ variant = 'primary', className = '', ...props }) {
-  return (
-    <button
-      className={`inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium shadow-sm transition-colors disabled:cursor-not-allowed ${buttonStyles[variant]} ${className}`}
-      {...props}
-    />
-  )
+  return <button className={`${buttonBase} ${buttonStyles[variant]} ${className}`} {...props} />
+}
+
+// ButtonLink is a link that looks like a Button. A <button> inside a <Link> is
+// invalid HTML and takes two Tab presses to get past.
+export function ButtonLink({ variant = 'primary', className = '', ...props }) {
+  return <Link className={`${buttonBase} ${buttonStyles[variant]} ${className}`} {...props} />
 }
 
 export function Card({ className = '', children }) {
