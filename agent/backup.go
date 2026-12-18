@@ -86,8 +86,12 @@ func runBackupJob(ctx context.Context, send sendFunc, id string, job protocol.Jo
 		if _, _, err := protocol.ParseBackupLocation(b.Location); err != nil {
 			return protocol.JobResult{Error: err.Error()}
 		}
-		return runSteps(ctx, send, id, []step{{title: "delete the backup " + b.Location, fn: func(_ context.Context, out io.Writer) error {
-			return deleteBackup(out, b.Location)
+		files, err := openBackupFiles(b.Storage, b.Location)
+		if err != nil {
+			return protocol.JobResult{Error: err.Error()}
+		}
+		return runSteps(ctx, send, id, []step{{title: "delete the backup " + files.String(), fn: func(ctx context.Context, out io.Writer) error {
+			return files.remove(ctx, out)
 		}}})
 	}
 	if err := b.Validate(); err != nil {
@@ -124,21 +128,28 @@ func makeBackup(ctx context.Context, send sendFunc, id string, b protocol.Backup
 	if b.Site != nil {
 		m.Site = b.Site.Domain
 	}
-	dir := filepath.Join(rooted(backupRoot), filepath.FromSlash(b.Location))
+	files, err := openBackupFiles(b.Storage, b.Location)
+	if err != nil {
+		return m, protocol.JobResult{Error: err.Error()}
+	}
 	created := false
-	steps := []step{{title: "check free space", fn: func(ctx context.Context, out io.Writer) error {
-		return checkBackupSpace(ctx, out, b)
-	}}, {title: "make " + backupRoot + "/" + b.Location, fn: func(context.Context, io.Writer) error {
-		if err := makeBackupDir(dir); err != nil {
+	var steps []step
+	if files.local() {
+		steps = append(steps, step{title: "check free space", fn: func(ctx context.Context, out io.Writer) error {
+			return checkBackupSpace(ctx, out, b)
+		}})
+	}
+	steps = append(steps, step{title: "prepare " + files.String(), fn: func(context.Context, io.Writer) error {
+		if err := files.prepare(); err != nil {
 			return err
 		}
 		created = true
 		return nil
-	}}}
+	}})
 	if b.Site != nil {
 		s := *b.Site
 		steps = append(steps, step{title: "archive " + s.Dir(), fn: func(ctx context.Context, out io.Writer) error {
-			f, err := archiveSite(ctx, out, s, filepath.Join(dir, protocol.BackupFilesArchive))
+			f, err := archiveSite(ctx, out, s, files, protocol.BackupFilesArchive)
 			if err == nil {
 				m.Files = append(m.Files, f)
 				fmt.Fprintf(out, "%s: %s\n", f.Name, formatBytes(f.Size))
@@ -148,7 +159,7 @@ func makeBackup(ctx context.Context, send sendFunc, id string, b protocol.Backup
 	}
 	for _, db := range b.Databases {
 		steps = append(steps, step{title: "dump the database " + db, fn: func(ctx context.Context, out io.Writer) error {
-			f, err := dumpDatabase(ctx, out, db, filepath.Join(dir, protocol.BackupDumpName(db)))
+			f, err := dumpDatabase(ctx, out, db, files, protocol.BackupDumpName(db))
 			if err == nil {
 				m.Files = append(m.Files, f)
 				fmt.Fprintf(out, "%s: %s\n", f.Name, formatBytes(f.Size))
@@ -156,17 +167,25 @@ func makeBackup(ctx context.Context, send sendFunc, id string, b protocol.Backup
 			return err
 		}})
 	}
-	steps = append(steps, step{title: "write the manifest", fn: func(context.Context, io.Writer) error {
+	steps = append(steps, step{title: "write the manifest", fn: func(ctx context.Context, _ io.Writer) error {
 		m.Created = time.Now().UTC()
 		data, err := json.MarshalIndent(m, "", "  ")
 		if err != nil {
 			return err
 		}
-		return writeFileAtomic(filepath.Join(dir, "manifest.json"), append(data, '\n'))
+		w, err := files.create(ctx, "manifest.json")
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(append(data, '\n')); err != nil {
+			w.Close()
+			return err
+		}
+		return w.Close()
 	}})
 	res := runSteps(ctx, send, id, steps)
 	if !res.OK && created {
-		os.RemoveAll(dir)
+		files.remove(context.Background(), io.Discard)
 	}
 	return m, res
 }
@@ -250,18 +269,18 @@ func makeBackupDir(dir string) error {
 
 // hashedFile writes a backup file and keeps its size and SHA-256.
 type hashedFile struct {
-	f    *os.File
+	f    io.WriteCloser
 	h    hash.Hash
 	n    int64
 	name string
 }
 
-func createHashed(path string) (*hashedFile, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func createHashed(ctx context.Context, files backupFiles, name string) (*hashedFile, error) {
+	f, err := files.create(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return &hashedFile{f: f, h: sha256.New(), name: filepath.Base(path)}, nil
+	return &hashedFile{f: f, h: sha256.New(), name: name}, nil
 }
 
 func (w *hashedFile) Write(p []byte) (int, error) {
@@ -272,19 +291,16 @@ func (w *hashedFile) Write(p []byte) (int, error) {
 }
 
 func (w *hashedFile) finish() (protocol.BackupFile, error) {
-	err := w.f.Sync()
-	if cerr := w.f.Close(); err == nil {
-		err = cerr
-	}
+	err := w.f.Close()
 	return protocol.BackupFile{Name: w.name, Size: w.n, SHA256: hex.EncodeToString(w.h.Sum(nil))}, err
 }
 
-func archiveSite(ctx context.Context, out io.Writer, s protocol.Site, path string) (protocol.BackupFile, error) {
+func archiveSite(ctx context.Context, out io.Writer, s protocol.Site, files backupFiles, name string) (protocol.BackupFile, error) {
 	cmd, err := siteArchiveCommand(ctx, s)
 	if err != nil {
 		return protocol.BackupFile{}, err
 	}
-	w, err := createHashed(path)
+	w, err := createHashed(ctx, files, name)
 	if err != nil {
 		return protocol.BackupFile{}, err
 	}
@@ -351,8 +367,8 @@ func (l *firstLine) wrap(err error) error {
 	return err
 }
 
-func dumpDatabase(ctx context.Context, out io.Writer, name, path string) (protocol.BackupFile, error) {
-	w, err := createHashed(path)
+func dumpDatabase(ctx context.Context, out io.Writer, name string, files backupFiles, fileName string) (protocol.BackupFile, error) {
+	w, err := createHashed(ctx, files, fileName)
 	if err != nil {
 		return protocol.BackupFile{}, err
 	}
@@ -374,30 +390,10 @@ func dumpDatabase(ctx context.Context, out io.Writer, name, path string) (protoc
 	return f, ferr
 }
 
-// deleteBackup removes one backup folder, then the folders above it that it
-// leaves empty. The location was checked by ParseBackupLocation.
+// deleteBackup removes a local backup at a checked location.
 func deleteBackup(out io.Writer, location string) error {
-	root := rooted(backupRoot)
-	dir := filepath.Join(root, filepath.FromSlash(location))
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintln(out, "already gone")
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a backup folder", location)
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	for parent := filepath.Dir(dir); parent != root && strings.HasPrefix(parent, root+"/"); parent = filepath.Dir(parent) {
-		if os.Remove(parent) != nil { // not empty
-			break
-		}
-	}
-	return nil
+	files, _ := openBackupFiles(nil, location)
+	return files.remove(context.Background(), out)
 }
 
 func formatBytes(n int64) string {

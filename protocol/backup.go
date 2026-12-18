@@ -40,6 +40,8 @@ type Backup struct {
 	Location  string   `json:"location"`
 	Site      *Site    `json:"site,omitempty"`
 	Databases []string `json:"databases,omitempty"`
+	// Storage, when set, holds the backup instead of the server's disk.
+	Storage *S3Storage `json:"storage,omitempty"`
 }
 
 // BackupManifest is written last into every finished backup and returned to
@@ -122,6 +124,11 @@ func (b Backup) Validate() error {
 	if err != nil {
 		return err
 	}
+	if b.Storage != nil {
+		if err := b.Storage.Validate(false); err != nil {
+			return err
+		}
+	}
 	if len(b.Databases) > maxBackupDatabases {
 		return fmt.Errorf("at most %d databases in one backup", maxBackupDatabases)
 	}
@@ -154,7 +161,8 @@ func (b Backup) Validate() error {
 
 // BackupRestore says what to restore from a backup, and where to.
 type BackupRestore struct {
-	Location string `json:"location"`
+	Location string     `json:"location"`
+	Storage  *S3Storage `json:"storage,omitempty"`
 	// Site, when set, gets the backup's files: its folder is replaced.
 	Site *Site `json:"site,omitempty"`
 	// KeepEnv keeps the site's current .env instead of the backup's.
@@ -174,6 +182,11 @@ func (r BackupRestore) Validate() error {
 	kind, name, err := ParseBackupLocation(r.Location)
 	if err != nil {
 		return err
+	}
+	if r.Storage != nil {
+		if err := r.Storage.Validate(false); err != nil {
+			return err
+		}
 	}
 	if r.Site == nil && len(r.Databases) == 0 {
 		return errors.New("choose something to restore")

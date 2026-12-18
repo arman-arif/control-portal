@@ -88,10 +88,13 @@ func runRestoreJob(ctx context.Context, send sendFunc, id string, raw json.RawMe
 // manifest, and the checksum of every dump. The archive's checksum is checked
 // while it is unpacked, before the swap.
 func restoreSteps(r protocol.BackupRestore) []step {
-	dir := filepath.Join(rooted(backupRoot), filepath.FromSlash(r.Location))
+	store, err := openBackupFiles(r.Storage, r.Location)
+	if err != nil {
+		return []step{{title: "open the backup", fn: func(context.Context, io.Writer) error { return err }}}
+	}
 	files := map[string]protocol.BackupFile{}
 	steps := []step{{title: "read the backup's manifest", fn: func(context.Context, io.Writer) error {
-		m, err := readManifest(dir)
+		m, err := readManifest(context.Background(), store)
 		if err != nil {
 			return err
 		}
@@ -114,7 +117,7 @@ func restoreSteps(r protocol.BackupRestore) []step {
 		steps = append(steps, step{title: "check the database dumps", fn: func(_ context.Context, out io.Writer) error {
 			for _, d := range r.Databases {
 				f := files[protocol.BackupDumpName(d.Name)]
-				if err := checkFile(filepath.Join(dir, f.Name), f); err != nil {
+				if err := checkFile(context.Background(), store, f); err != nil {
 					return err
 				}
 				fmt.Fprintf(out, "%s: %s, checksum matches\n", f.Name, formatBytes(f.Size))
@@ -132,7 +135,7 @@ func restoreSteps(r protocol.BackupRestore) []step {
 						return fmt.Errorf("removing what an earlier restore left: %w", err)
 					}
 				}
-				return unpackSite(ctx, out, s, filepath.Join(dir, protocol.BackupFilesArchive), files[protocol.BackupFilesArchive], unpacked)
+				return unpackSite(ctx, out, s, store, files[protocol.BackupFilesArchive], unpacked)
 			}},
 			step{title: "put the restored files in place of " + s.Dir(), fn: func(ctx context.Context, out io.Writer) error {
 				keep := ""
@@ -159,18 +162,23 @@ func restoreSteps(r protocol.BackupRestore) []step {
 	for _, d := range r.Databases {
 		steps = append(steps, step{title: "restore the database " + d.Into + " from " + protocol.BackupDumpName(d.Name), fn: func(ctx context.Context, out io.Writer) error {
 			f := files[protocol.BackupDumpName(d.Name)]
-			return loadDatabase(ctx, out, d.Into, filepath.Join(dir, f.Name), f)
+			return loadDatabase(ctx, out, d.Into, store, f)
 		}})
 	}
 	return steps
 }
 
-func readManifest(dir string) (protocol.BackupManifest, error) {
+func readManifest(ctx context.Context, store backupFiles) (protocol.BackupManifest, error) {
 	var m protocol.BackupManifest
-	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	r, err := store.open(ctx, "manifest.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return m, errors.New("the backup is missing or incomplete: it has no manifest")
 	} else if err != nil {
+		return m, err
+	}
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	if err != nil {
 		return m, err
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -191,8 +199,8 @@ type checkedReader struct {
 	want protocol.BackupFile
 }
 
-func openChecked(path string, want protocol.BackupFile) (*checkedReader, *os.File, error) {
-	f, err := os.Open(path)
+func openChecked(ctx context.Context, store backupFiles, want protocol.BackupFile) (*checkedReader, io.Closer, error) {
+	f, err := store.open(ctx, want.Name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -219,8 +227,8 @@ func (c *checkedReader) verify() error {
 }
 
 // checkFile reads a whole file and checks it against the manifest.
-func checkFile(path string, want protocol.BackupFile) error {
-	c, f, err := openChecked(path, want)
+func checkFile(ctx context.Context, store backupFiles, want protocol.BackupFile) error {
+	c, f, err := openChecked(ctx, store, want)
 	if err != nil {
 		return err
 	}
@@ -231,8 +239,8 @@ func checkFile(path string, want protocol.BackupFile) error {
 	return c.verify()
 }
 
-func unpackSite(ctx context.Context, out io.Writer, s protocol.Site, archive string, want protocol.BackupFile, unpacked string) error {
-	c, f, err := openChecked(archive, want)
+func unpackSite(ctx context.Context, out io.Writer, s protocol.Site, store backupFiles, want protocol.BackupFile, unpacked string) error {
+	c, f, err := openChecked(ctx, store, want)
 	if err != nil {
 		return err
 	}
@@ -275,27 +283,28 @@ func unpackSite(ctx context.Context, out io.Writer, s protocol.Site, archive str
 // loadDatabase replaces a database with a dump. The dump's checksum was
 // checked before, so a damaged file never costs data; and the database is
 // dumped first, so that if loading fails it is put back as it was.
-func loadDatabase(ctx context.Context, out io.Writer, name, dump string, want protocol.BackupFile) error {
+func loadDatabase(ctx context.Context, out io.Writer, name string, store backupFiles, want protocol.BackupFile) error {
 	safety, err := saveDatabase(ctx, out, name)
 	if err != nil {
 		return err
 	}
-	loadErr := replaceDatabase(ctx, out, name, dump, want)
+	path := filepath.Join(safety.store.dir, safety.file.Name)
+	loadErr := replaceDatabase(ctx, out, name, store, want)
 	if loadErr == nil {
-		os.Remove(safety.path)
+		os.Remove(path)
 		return nil
 	}
 	fmt.Fprintf(out, "loading failed; putting %s back as it was\n", name)
-	if err := replaceDatabase(ctx, out, name, safety.path, safety.file); err != nil {
-		return fmt.Errorf("%w; putting the database back also failed (%v), its earlier contents are in %s", loadErr, err, strings.TrimPrefix(safety.path, sysRoot))
+	if err := replaceDatabase(ctx, out, name, safety.store, safety.file); err != nil {
+		return fmt.Errorf("%w; putting the database back also failed (%v), its earlier contents are in %s", loadErr, err, strings.TrimPrefix(path, sysRoot))
 	}
-	os.Remove(safety.path)
+	os.Remove(path)
 	return fmt.Errorf("%w; %s was put back as it was", loadErr, name)
 }
 
 type savedDatabase struct {
-	path string
-	file protocol.BackupFile
+	store localFiles
+	file  protocol.BackupFile
 }
 
 // saveDatabase dumps a database as it is now into the backup root, if there
@@ -316,20 +325,22 @@ func saveDatabase(ctx context.Context, out io.Writer, name string) (savedDatabas
 	if free < need+backupHeadroom {
 		return savedDatabase{}, fmt.Errorf("not enough free disk space to keep a copy of %s while it is restored: it takes up to %s and %s is free", name, formatBytes(need), formatBytes(free))
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s-%d.sql.gz", name, time.Now().UnixNano()))
-	f, err := dumpDatabase(ctx, out, name, path)
+	store := localFiles{dir: dir, shown: backupRoot + "/.before-restore"}
+	fileName := fmt.Sprintf("%s-%d.sql.gz", name, time.Now().UnixNano())
+	f, err := dumpDatabase(ctx, out, name, store, fileName)
 	if err != nil {
-		os.Remove(path)
+		os.Remove(filepath.Join(dir, fileName))
+		os.Remove(filepath.Join(dir, fileName+".part"))
 		return savedDatabase{}, fmt.Errorf("keeping a copy of %s before the restore: %w", name, err)
 	}
 	fmt.Fprintf(out, "kept a copy of %s as it is now (%s) in case loading fails\n", name, formatBytes(f.Size))
-	return savedDatabase{path: path, file: f}, nil
+	return savedDatabase{store: store, file: f}, nil
 }
 
 // replaceDatabase drops a database, creates it again and loads a gzipped
 // dump into it.
-func replaceDatabase(ctx context.Context, out io.Writer, name, dump string, want protocol.BackupFile) error {
-	c, f, err := openChecked(dump, want)
+func replaceDatabase(ctx context.Context, out io.Writer, name string, store backupFiles, want protocol.BackupFile) error {
+	c, f, err := openChecked(ctx, store, want)
 	if err != nil {
 		return err
 	}

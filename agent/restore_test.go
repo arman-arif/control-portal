@@ -24,7 +24,14 @@ func fakeRestore(t *testing.T) (root string, site protocol.Site, loc string, sql
 	if _, res := makeBackup(context.Background(), logs.send, "j1", protocol.Backup{Location: loc, Site: &site, Databases: []string{"shop"}}); !res.OK {
 		t.Fatalf("backup: %+v %s", res, logs.text.String())
 	}
+	_, site, sql, loaded, _ = fakeRestoreFrom(t, root, site)
+	return root, site, loc, sql, loaded
+}
 
+// fakeRestoreFrom replaces the user switch and mysql for a restore in a fake
+// system made by fakeBackupSystem.
+func fakeRestoreFrom(t *testing.T, root string, site protocol.Site) (string, protocol.Site, *strings.Builder, string, error) {
+	t.Helper()
 	oldScript, oldLoad, oldDirs, oldMySQL := siteScriptCommand, databaseLoadCommand, ensureRestoredSiteDirs, runMySQL
 	t.Cleanup(func() {
 		siteScriptCommand, databaseLoadCommand, ensureRestoredSiteDirs, runMySQL = oldScript, oldLoad, oldDirs, oldMySQL
@@ -33,16 +40,16 @@ func fakeRestore(t *testing.T) (root string, site protocol.Site, loc string, sql
 		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "sh"}, args...)...), nil
 	}
 	ensureRestoredSiteDirs = func(io.Writer, protocol.Site) error { return nil }
-	sql = &strings.Builder{}
+	sql := &strings.Builder{}
 	runMySQL = func(_ context.Context, _ io.Writer, s string) (string, error) {
 		sql.WriteString(s)
 		return "", nil
 	}
-	loaded = t.TempDir()
+	loaded := t.TempDir()
 	databaseLoadCommand = func(ctx context.Context, name string) *exec.Cmd {
 		return exec.CommandContext(ctx, "sh", "-c", `cat > "$1"`, "sh", loaded+"/"+name)
 	}
-	return root, site, loc, sql, loaded
+	return root, site, sql, loaded, nil
 }
 
 func runRestore(t *testing.T, r protocol.BackupRestore) (protocol.JobResult, string) {
