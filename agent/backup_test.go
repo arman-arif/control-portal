@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -245,5 +246,24 @@ func TestUnreadableFileFailsBackup(t *testing.T) {
 	}
 	if _, err := os.Stat(root + backupRoot + "/" + loc); !os.IsNotExist(err) {
 		t.Fatal("partial backup left behind")
+	}
+}
+
+// Output split in the middle of a line still gives the whole line.
+func TestFirstLineAcrossWrites(t *testing.T) {
+	l := &firstLine{w: io.Discard, prefix: "tar: "}
+	for _, piece := range []string{"tar: ./x: Cannot op", "en: Permission denied\ntar: Exiting with failure status due to previous errors\n"} {
+		l.Write([]byte(piece))
+	}
+	if err := l.wrap(errors.New("exit status 2")); err.Error() != "tar: ./x: Cannot open: Permission denied (exit status 2)" {
+		t.Fatal(err)
+	}
+	unterminated := &firstLine{w: io.Discard, prefix: "mysqldump: "}
+	unterminated.Write([]byte("mysqldump: Got error: 1049"))
+	if err := unterminated.wrap(errors.New("exit status 2")); err.Error() != "mysqldump: Got error: 1049 (exit status 2)" {
+		t.Fatal(err)
+	}
+	if err := (&firstLine{w: io.Discard, prefix: "ERROR"}).wrap(errors.New("exit status 1")); err.Error() != "exit status 1" {
+		t.Fatal(err)
 	}
 }

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
-import { Button, Card, ErrorNote, Spinner } from './ui.jsx'
+import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
 import { JobLog } from './Jobs.jsx'
 import { formatBytes, timeAgo } from '../format.js'
 
@@ -74,10 +74,20 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
                     : 'Files only'
                   : `Database ${b.databases[0]}`}
               </span>
+              {restoring(b) && (
+                <span className="flex items-center gap-1.5 text-xs text-indigo-700">
+                  <Spinner /> Restoring…
+                </span>
+              )}
+              {!restoring(b) && b.restored_at && (
+                <span className="text-xs text-slate-500" title={new Date(b.restored_at).toLocaleString()}>
+                  Restored {timeAgo(b.restored_at)}
+                </span>
+              )}
               <Button
                 variant="danger"
                 className="ml-auto px-2.5 py-1 text-xs"
-                disabled={!online || b.status === 'running' || b.status === 'deleting'}
+                disabled={!online || b.status === 'running' || b.status === 'deleting' || restoring(b)}
                 onClick={() => remove(b)}
               >
                 Delete
@@ -85,17 +95,103 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
             </div>
             {b.error && <p className="mt-1 text-xs text-red-600">{b.error}</p>}
             {open === b.id && (
-              <div className="mt-3 space-y-2">
+              <div className="mt-3 space-y-3">
                 <p className="text-xs text-slate-500">
                   On the server in <code className="font-mono">/var/backups/keel/{b.location}</code>
                 </p>
-                {b.job_id && <JobLog jobId={b.job_id} />}
+                {b.status === 'ready' && !restoring(b) && <RestoreForm backup={b} online={online} onDone={onChange} />}
+                {b.restore_job_id && (
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-medium text-slate-500">Latest restore</h3>
+                    <JobLog jobId={b.restore_job_id} />
+                  </div>
+                )}
+                {b.job_id && (
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-medium text-slate-500">Backup</h3>
+                    <JobLog jobId={b.job_id} />
+                  </div>
+                )}
               </div>
             )}
           </li>
         ))}
       </ul>
     </>
+  )
+}
+
+const restoring = (b) => b.restore_status === 'queued' || b.restore_status === 'running'
+
+// RestoreForm puts a backup back: the site's files and the chosen databases
+// are replaced, after the name is typed as confirmation.
+function RestoreForm({ backup, online, onDone }) {
+  const isSite = backup.kind === 'site'
+  const siteGone = isSite && backup.site_id === null
+  const [files, setFiles] = useState(isSite && !siteGone)
+  const [keepEnv, setKeepEnv] = useState(false)
+  const [databases, setDatabases] = useState(backup.databases)
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const toggle = (name) => setDatabases(databases.includes(name) ? databases.filter((d) => d !== name) : [...databases, name])
+  const nothing = !files && databases.length === 0
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await api.restoreBackup(backup.id, { confirm, files, keep_env: files && keepEnv, databases })
+      setConfirm('')
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-md border border-red-200 p-4">
+      <div>
+        <h3 className="text-sm font-medium text-red-700">Restore this backup</h3>
+        <p className="mt-1 text-xs text-slate-600">
+          What you tick is replaced by its state in this backup: files added since are removed, and each database is emptied and loaded from the
+          backup. The backup's files are checked first, so a damaged backup changes nothing.
+        </p>
+      </div>
+      {isSite && (
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={files} disabled={siteGone} onChange={(e) => setFiles(e.target.checked)} />
+            The site's files
+            {siteGone && <span className="text-xs text-slate-500">(the site has been deleted)</span>}
+          </label>
+          {files && (
+            <label className="ml-6 flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={keepEnv} onChange={(e) => setKeepEnv(e.target.checked)} />
+              Keep the current <code className="font-mono">.env</code> instead of the backup's
+            </label>
+          )}
+        </div>
+      )}
+      {backup.databases.map((name) => (
+        <label key={name} className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={databases.includes(name)} onChange={() => toggle(name)} />
+          The database <span className="font-mono">{name}</span>
+        </label>
+      ))}
+      <div className="max-w-sm">
+        <Field label={`Type ${backup.label} to confirm`} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      <Button type="submit" variant="danger" className="px-2.5 py-1 text-xs" disabled={busy || !online || nothing || confirm !== backup.label}>
+        {busy && <Spinner />}
+        Restore
+      </Button>
+    </form>
   )
 }
 

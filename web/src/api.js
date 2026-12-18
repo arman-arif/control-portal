@@ -68,6 +68,7 @@ export const api = {
   databaseBackups: (databaseId) => request('GET', `/api/databases/${databaseId}/backups`),
   createDatabaseBackup: (databaseId) => request('POST', `/api/databases/${databaseId}/backups`),
   deleteBackup: (id) => request('DELETE', `/api/backups/${id}`),
+  restoreBackup: (id, body) => request('POST', `/api/backups/${id}/restore`, body),
   setRepository: (id, repoUrl, branch, installationId) =>
     request('PUT', `/api/sites/${id}/repository`, { repo_url: repoUrl, branch, installation_id: installationId ?? null }),
   githubApp: () => request('GET', '/api/github-app'),

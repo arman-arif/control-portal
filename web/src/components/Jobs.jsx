@@ -43,6 +43,7 @@ export function jobLabel(action, params) {
     return params?.site ? `Back up ${params.site.domain}` : `Back up database ${params?.databases?.[0] ?? ''}`.trim()
   }
   // A location is <server>/<sites|databases>/<name>/<time>.
+  if (action === 'backup.restore') return `Restore a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
   if (action === 'backup.delete') return `Delete a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
   if (dbActionLabels[action]) return `${dbActionLabels[action]} ${params?.name ?? ''}`.trim()
   if (siteActionLabels[action]) return `${siteActionLabels[action]} ${params?.domain ?? params?.site?.domain ?? ''}`.trim()

@@ -201,3 +201,108 @@ func TestBackups(t *testing.T) {
 		return len(list.Backups) == 2 && list.Backups[1].Status == store.BackupFailed && list.Backups[1].Error == "permission denied"
 	})
 }
+
+func TestRestore(t *testing.T) {
+	srv := newTestServer(t)
+	c := newClient(t, srv.URL)
+	c.do("POST", "/api/auth/signup", credentials{"owner@example.com", "password123"}, nil)
+	var created struct {
+		Server  serverView  `json:"server"`
+		Install installInfo `json:"install"`
+	}
+	c.do("POST", "/api/servers", map[string]string{"name": "Web 1"}, &created)
+	sid := created.Server.ID
+	token := created.Install.Command[strings.LastIndex(created.Install.Command, " ")+1:]
+	_, secret := registerAgent(t, srv.URL, token)
+	agent := connectAgent(t, srv.URL, secret)
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0", PHP: []string{"8.3"}, MySQL: "8.0.46"})
+	eventually(t, func() bool {
+		var snap struct{ Inventory *protocol.Inventory }
+		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", sid), nil, &snap)
+		return snap.Inventory != nil && snap.Inventory.MySQL != ""
+	})
+	reply := func(res protocol.JobResult) (string, protocol.Job) {
+		t.Helper()
+		envID, job := agent.readJob(t)
+		agent.send(t, protocol.TypeJobResult, envID, res)
+		return envID, job
+	}
+	var site siteResponse
+	c.do("POST", fmt.Sprintf("/api/servers/%d/sites", sid), map[string]any{"domain": "example.com", "php_version": "8.3"}, &site)
+	reply(protocol.JobResult{OK: true})
+	var shop struct {
+		Database store.Database `json:"database"`
+	}
+	c.do("POST", fmt.Sprintf("/api/servers/%d/databases", sid), map[string]any{"name": "shop"}, &shop)
+	reply(protocol.JobResult{OK: true})
+	eventually(t, func() bool {
+		return c.do("PUT", fmt.Sprintf("/api/sites/%d/backup-databases", site.Site.ID), map[string]any{"database_ids": []int64{shop.Database.ID}}, nil) == 204
+	})
+	var backups siteBackupsView
+	siteBackups := fmt.Sprintf("/api/sites/%d/backups", site.Site.ID)
+	eventually(t, func() bool { return c.do("POST", siteBackups, nil, nil) == 202 })
+	manifest, _ := json.Marshal(protocol.BackupManifest{Format: protocol.BackupFormat, Kind: protocol.BackupKindSite, Site: "example.com", Databases: []string{"shop"},
+		Files: []protocol.BackupFile{{Name: "files.tar.gz", Size: 10, SHA256: "aa"}, {Name: "db-shop.sql.gz", Size: 5, SHA256: "bb"}}})
+	reply(protocol.JobResult{OK: true, Result: manifest})
+	eventually(t, func() bool {
+		c.do("GET", siteBackups, nil, &backups)
+		return len(backups.Backups) == 1 && backups.Backups[0].Status == store.BackupReady
+	})
+	b := backups.Backups[0]
+	restore := fmt.Sprintf("/api/backups/%d/restore", b.ID)
+
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.org", "files": true}, nil); code != 400 {
+		t.Fatalf("wrong confirmation = %d", code)
+	}
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.com"}, nil); code != 400 {
+		t.Fatalf("nothing to restore = %d", code)
+	}
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.com", "databases": []string{"blog"}}, nil); code != 400 {
+		t.Fatalf("database not in the backup = %d", code)
+	}
+
+	var started struct {
+		Backup store.Backup `json:"backup"`
+		Job    store.Job    `json:"job"`
+	}
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true, "keep_env": true, "databases": []string{"shop"}}, &started); code != 202 ||
+		started.Backup.RestoreStatus == nil || *started.Backup.RestoreStatus != store.JobQueued {
+		t.Fatalf("restore = %d %+v", code, started.Backup)
+	}
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true}, nil); code != 409 {
+		t.Fatalf("second restore while one runs = %d", code)
+	}
+	if code := c.do("DELETE", fmt.Sprintf("/api/backups/%d", b.ID), nil, nil); code != 409 {
+		t.Fatalf("delete while restoring = %d", code)
+	}
+	_, job := reply(protocol.JobResult{OK: true})
+	var p protocol.BackupRestore
+	json.Unmarshal(job.Params, &p)
+	if job.Action != protocol.ActionBackupRestore || p.Validate() != nil || p.Location != b.Location || p.Site == nil || p.Site.Domain != "example.com" ||
+		!p.KeepEnv || len(p.Databases) != 1 || p.Databases[0] != (protocol.BackupDBTarget{Name: "shop", Into: "shop"}) {
+		t.Fatalf("restore job %+v params %+v", job, p)
+	}
+	eventually(t, func() bool {
+		c.do("GET", siteBackups, nil, &backups)
+		return backups.Backups[0].RestoredAt != nil && *backups.Backups[0].RestoreStatus == store.JobSucceeded
+	})
+	// A restore, like a backup, doesn't change the site's status.
+	var s struct{ Status string }
+	c.do("GET", fmt.Sprintf("/api/sites/%d", site.Site.ID), nil, &s)
+	if s.Status != store.SiteActive {
+		t.Fatalf("site status after restore = %s", s.Status)
+	}
+
+	// A database that has been dropped since can't be restored into.
+	c.do("DELETE", fmt.Sprintf("/api/databases/%d", shop.Database.ID), nil, nil)
+	reply(protocol.JobResult{OK: true})
+	eventually(t, func() bool {
+		return c.do("POST", restore, map[string]any{"confirm": "example.com", "databases": []string{"shop"}}, nil) == 409
+	})
+	// Nor can files of a site that has been deleted.
+	c.do("DELETE", fmt.Sprintf("/api/sites/%d", site.Site.ID), nil, nil)
+	reply(protocol.JobResult{OK: true})
+	eventually(t, func() bool {
+		return c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true}, nil) == 409
+	})
+}

@@ -25,9 +25,10 @@ var queuedTimeouts = map[string]time.Duration{
 	protocol.ActionDBUserDrop:      5 * time.Minute,
 	protocol.ActionSiteDeployKey:   time.Minute,
 	// A deploy's own timeout comes from its params; this is the ceiling.
-	protocol.ActionSiteDeploy:   protocol.MaxDeployTimeout * time.Minute,
-	protocol.ActionBackupCreate: 2 * time.Hour,
-	protocol.ActionBackupDelete: 10 * time.Minute,
+	protocol.ActionSiteDeploy:    protocol.MaxDeployTimeout * time.Minute,
+	protocol.ActionBackupCreate:  2 * time.Hour,
+	protocol.ActionBackupDelete:  10 * time.Minute,
+	protocol.ActionBackupRestore: 2 * time.Hour,
 }
 
 type sendFunc func(typ, id string, v any) error
@@ -64,6 +65,8 @@ func runQueuedJob(ctx context.Context, send sendFunc, id string, job protocol.Jo
 		return runDeployKey(ctx, send, id, site)
 	case protocol.ActionBackupCreate, protocol.ActionBackupDelete:
 		return runBackupJob(ctx, send, id, job)
+	case protocol.ActionBackupRestore:
+		return runRestoreJob(ctx, send, id, job.Params)
 	case protocol.ActionSiteDeploy:
 		var d protocol.Deploy
 		if err := json.Unmarshal(job.Params, &d); err != nil {
