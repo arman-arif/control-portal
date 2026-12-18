@@ -170,6 +170,40 @@ type BackupRestore struct {
 	// Databases are loaded from the backup's dumps, each into a database
 	// that is dropped and created again first.
 	Databases []BackupDBTarget `json:"databases,omitempty"`
+	// Env, for a staging copy, points the restored .env at other databases.
+	Env *EnvDBRewrite `json:"env,omitempty"`
+	// RequiresBackups are backups the panel made just before, for this
+	// restore; it refuses to send the job unless they all succeeded.
+	RequiresBackups []int64 `json:"requires_backups,omitempty"`
+}
+
+// EnvDBRewrite changes the database lines of a restored .env, and only them:
+// DB_DATABASE when it names one of Renames, and DB_USERNAME and DB_PASSWORD.
+type EnvDBRewrite struct {
+	Renames map[string]string `json:"renames"`
+	User    string            `json:"user"`
+	// UserID is the panel's database user, whose password it adds as
+	// Password when it sends the job; the password is never kept with it.
+	UserID   int64  `json:"user_id"`
+	Password string `json:"password,omitempty"`
+}
+
+func (e EnvDBRewrite) Validate(needPassword bool) error {
+	for from, to := range e.Renames {
+		if err := ValidateDBName(from); err != nil {
+			return err
+		}
+		if err := ValidateDBName(to); err != nil {
+			return err
+		}
+	}
+	if err := ValidateDBName(e.User); err != nil {
+		return err
+	}
+	if needPassword {
+		return ValidateDBPassword(e.Password)
+	}
+	return nil
 }
 
 // BackupDBTarget loads the dump of database Name into database Into.
@@ -190,6 +224,14 @@ func (r BackupRestore) Validate() error {
 	}
 	if r.Site == nil && len(r.Databases) == 0 {
 		return errors.New("choose something to restore")
+	}
+	if r.Env != nil {
+		if r.Site == nil {
+			return errors.New("only a restore of files has a .env to change")
+		}
+		if err := r.Env.Validate(false); err != nil {
+			return err
+		}
 	}
 	if r.Site != nil {
 		if kind != BackupKindSite {

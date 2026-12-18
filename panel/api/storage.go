@@ -258,9 +258,14 @@ func (a *API) prepareBackupJob(ctx context.Context, job store.Job) (json.RawMess
 	if err := json.Unmarshal(job.Params, &params); err != nil {
 		return nil, err
 	}
+	if job.Action == protocol.ActionBackupRestore {
+		if err := a.prepareRestore(ctx, params); err != nil {
+			return nil, err
+		}
+	}
 	raw, ok := params["storage"]
 	if !ok {
-		return job.Params, nil
+		return json.Marshal(params)
 	}
 	var st protocol.S3Storage
 	if err := json.Unmarshal(raw, &st); err != nil {

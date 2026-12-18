@@ -75,6 +75,9 @@ export const api = {
   destinationBackups: (id) => request('GET', `/api/storage-destinations/${id}/backups`),
   backupSchedule: (kind, id) => request('GET', `/api/${kind}/${id}/backup-schedule`),
   setBackupSchedule: (kind, id, body) => request('PUT', `/api/${kind}/${id}/backup-schedule`, body),
+  stagingSites: (siteId) => request('GET', `/api/sites/${siteId}/staging`),
+  createStaging: (siteId, domain) => request('POST', `/api/sites/${siteId}/staging`, { domain }),
+  pushStaging: (siteId, body) => request('POST', `/api/sites/${siteId}/push`, body),
   restoreBackup: (id, body) => request('POST', `/api/backups/${id}/restore`, body),
   setRepository: (id, repoUrl, branch, installationId) =>
     request('PUT', `/api/sites/${id}/repository`, { repo_url: repoUrl, branch, installation_id: installationId ?? null }),

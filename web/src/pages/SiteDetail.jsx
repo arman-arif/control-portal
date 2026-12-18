@@ -9,6 +9,7 @@ import { SiteStatus, parseNames, sitePending } from '../components/Sites.jsx'
 import { DeploymentsTab } from '../components/Deploy.jsx'
 import { EnvTab } from '../components/EnvEditor.jsx'
 import { SiteBackupsTab } from '../components/Backups.jsx'
+import { StagingCard } from '../components/Staging.jsx'
 import { timeAgo } from '../format.js'
 
 export default function SiteDetail() {
@@ -108,6 +109,7 @@ export default function SiteDetail() {
           <SSLCard site={site} inventory={stats?.inventory} onIssued={refresh} />
 
           <SettingsCard key={`${site.php_version}|${site.web_dir}|${site.aliases.join(',')}`} site={site} inventory={stats?.inventory} onSaved={refresh} />
+          <StagingCard site={site} online={!!server?.online} />
 
           <Card>
             <div className="border-b border-slate-100 px-5 py-3">

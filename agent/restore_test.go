@@ -222,3 +222,46 @@ func TestRestoreClearsLeftovers(t *testing.T) {
 		t.Fatalf("index.php = %q", b)
 	}
 }
+
+// A staging copy: the live site's backup goes into another site, its .env
+// pointed at the staging databases and user, and nothing else in it changed.
+func TestRestoreIntoStaging(t *testing.T) {
+	root, live := fakeBackupSystem(t)
+	write(t, root+live.Dir()+"/.env", "APP_NAME=Shop\nDB_HOST=127.0.0.1\nDB_DATABASE=\"shop\"\nDB_USERNAME=shop\nDB_PASSWORD=livepassword\nCACHE=redis\n")
+	loc := protocol.BackupLocation(3, protocol.BackupKindSite, live.Domain, time.Now(), "00c0ffee")
+	var logs logCapture
+	if _, res := makeBackup(context.Background(), logs.send, "j1", protocol.Backup{Location: loc, Site: &live, Databases: []string{"shop"}}); !res.OK {
+		t.Fatalf("backup: %+v", res)
+	}
+	_, _, sql, loaded, _ := fakeRestoreFrom(t, root, live)
+	staging := protocol.Site{Domain: "staging.example.com", SystemUser: "k_staging_example_com", WebDir: "public", PHPVersion: "8.3"}
+	os.MkdirAll(root+staging.HomeDir(), 0o750)
+	r := protocol.BackupRestore{Location: loc, Site: &staging, Databases: []protocol.BackupDBTarget{{Name: "shop", Into: "shop_stg"}},
+		Env: &protocol.EnvDBRewrite{Renames: map[string]string{"shop": "shop_stg"}, User: "stg7", Password: "Stagingpassword123"}}
+	res, log := runRestore(t, r)
+	if !res.OK {
+		t.Fatalf("%+v\n%s", res, log)
+	}
+	env, _ := os.ReadFile(root + staging.Dir() + "/.env")
+	want := "APP_NAME=Shop\nDB_HOST=127.0.0.1\nDB_DATABASE=shop_stg\nDB_USERNAME=stg7\nDB_PASSWORD=Stagingpassword123\nCACHE=redis\n"
+	if string(env) != want {
+		t.Fatalf(".env = %q\nwant  %q", env, want)
+	}
+	if b, _ := os.ReadFile(root + staging.Dir() + "/public/index.php"); string(b) != "<?php echo 'hi';\n" {
+		t.Fatalf("staging files: %q", b)
+	}
+	// Live is untouched: its files, its .env, its database.
+	if b, _ := os.ReadFile(root + live.Dir() + "/.env"); !strings.Contains(string(b), "DB_PASSWORD=livepassword") {
+		t.Fatalf("live .env changed: %q", b)
+	}
+	if strings.Contains(sql.String(), "`shop`") {
+		t.Fatalf("live database touched: %q", sql)
+	}
+	if _, err := os.Stat(loaded + "/shop_stg"); err != nil {
+		t.Fatal("the dump wasn't loaded into shop_stg")
+	}
+	// The password never reached the log.
+	if strings.Contains(log, "Stagingpassword123") {
+		t.Fatal("password in the log")
+	}
+}
