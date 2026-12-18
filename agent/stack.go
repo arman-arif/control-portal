@@ -70,6 +70,9 @@ func stackRecipe(p protocol.StackInstall) []step {
 func phpRecipe(version string) []step {
 	pkgs := make([]string, 0, len(phpExtensions)+1)
 	for _, ext := range phpExtensions {
+		if ext == "opcache" && opcacheBuiltIn(version) {
+			continue
+		}
 		pkgs = append(pkgs, "php"+version+"-"+ext)
 	}
 	if version == "7.4" {
@@ -83,6 +86,16 @@ func phpRecipe(version string) []step {
 		aptUpdate(),
 		aptInstall(pkgs...),
 	}
+}
+
+// opcacheBuiltIn reports whether OPcache is part of PHP itself, so there is
+// no php<version>-opcache package: from PHP 8.5 on.
+func opcacheBuiltIn(version string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err != nil {
+		return false
+	}
+	return major > 8 || major == 8 && minor >= 5
 }
 
 func otherRecipe(p protocol.StackInstall) []step {

@@ -113,6 +113,13 @@ func TestStackRecipes(t *testing.T) {
 	if old := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentPHP, Version: "7.4"})); !strings.Contains(old[len(old)-1], "php7.4-json") {
 		t.Errorf("php 7.4 install misses php7.4-json")
 	}
+	// PHP 8.5 has OPcache built in and no php8.5-opcache package.
+	if !strings.Contains(install, " php8.3-opcache") {
+		t.Errorf("php 8.3 install misses opcache: %q", install)
+	}
+	if v85 := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentPHP, Version: "8.5"})); strings.Contains(v85[len(v85)-1], "opcache") {
+		t.Errorf("php 8.5 install asks for an opcache package: %q", v85[len(v85)-1])
+	}
 
 	node := commands(stackRecipe(protocol.StackInstall{Component: protocol.ComponentNodeJS, Version: "24"}))
 	if !slices.Contains(node, "fn: add the NodeSource Node.js 24 repository") {
