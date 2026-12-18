@@ -257,13 +257,8 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "a database backup has no files")
 			return
 		}
-		if b.SiteID == nil {
-			writeError(w, http.StatusConflict, "the site of this backup was deleted, so its files can't be restored")
-			return
-		}
-		site, err := a.store.GetSite(ctx, userID, *b.SiteID)
-		if err != nil {
-			internalError(w, err)
+		site, ok := a.restoreTarget(w, r, b)
+		if !ok {
 			return
 		}
 		if site.Status != store.SiteActive {
@@ -317,6 +312,33 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.jobs.Dispatch(ctx, b.ServerID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"backup": b, "job": job})
+}
+
+// restoreTarget finds the site a backup's files go back to: its own site,
+// or, once that was deleted, a site created again on the same server with the
+// same domain.
+func (a *API) restoreTarget(w http.ResponseWriter, r *http.Request, b store.Backup) (store.Site, bool) {
+	ctx, userID := r.Context(), userFrom(r).ID
+	if b.SiteID != nil {
+		site, err := a.store.GetSite(ctx, userID, *b.SiteID)
+		if err != nil {
+			internalError(w, err)
+			return site, false
+		}
+		return site, true
+	}
+	sites, err := a.store.ListSites(ctx, userID, b.ServerID)
+	if err != nil {
+		internalError(w, err)
+		return store.Site{}, false
+	}
+	for _, s := range sites {
+		if s.Domain == b.Label {
+			return s, true
+		}
+	}
+	writeError(w, http.StatusConflict, "the site "+b.Label+" was deleted; create it again on this server, then restore its files into it")
+	return store.Site{}, false
 }
 
 // backupJobFinished records what a backup job did.

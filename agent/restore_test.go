@@ -161,3 +161,57 @@ func TestRestoreRefusesDamagedBackups(t *testing.T) {
 		t.Fatalf("missing dump: %+v", res)
 	}
 }
+
+// If loading the backup's dump fails after the database was dropped, the copy
+// taken just before is loaded back.
+func TestRestoreDatabasePutsBackOnFailure(t *testing.T) {
+	root, _, loc, sql, loaded := fakeRestore(t)
+	failOnce := t.TempDir() + "/fail"
+	write(t, failOnce, "")
+	databaseLoadCommand = func(ctx context.Context, name string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `if [ -e "$2" ]; then rm "$2"; echo "ERROR 1064 (42000) at line 3: syntax error" >&2; exit 1; fi; cat > "$1"`,
+			"sh", loaded+"/"+name, failOnce)
+	}
+	res, log := runRestore(t, protocol.BackupRestore{Location: loc, Databases: []protocol.BackupDBTarget{{Name: "shop", Into: "shop"}}})
+	if res.OK || !strings.Contains(res.Error, "ERROR 1064 (42000) at line 3: syntax error") || !strings.Contains(res.Error, "shop was put back as it was") {
+		t.Fatalf("res = %+v\n%s", res, log)
+	}
+	// The second load was the copy taken before the restore.
+	if b, _ := os.ReadFile(loaded + "/shop"); string(b) != "CREATE TABLE t (id int);\n-- shop\n" {
+		t.Fatalf("put back %q", b)
+	}
+	if strings.Count(sql.String(), "DROP DATABASE IF EXISTS `shop`") != 2 {
+		t.Fatalf("sql = %q", sql)
+	}
+	// The copy is removed once it has been loaded back.
+	if entries, _ := os.ReadDir(root + backupRoot + "/.before-restore"); len(entries) != 0 {
+		t.Fatalf("copies left: %v", entries)
+	}
+
+	// No room for the copy: nothing is dropped.
+	sql.Reset()
+	freeSpace = func(string) (int64, error) { return 1 << 20, nil }
+	res, _ = runRestore(t, protocol.BackupRestore{Location: loc, Databases: []protocol.BackupDBTarget{{Name: "shop", Into: "shop"}}})
+	if res.OK || !strings.Contains(res.Error, "not enough free disk space") || sql.Len() != 0 {
+		t.Fatalf("no room: %+v, sql %q", res, sql)
+	}
+}
+
+// Folders an earlier, interrupted restore left behind don't block the next.
+func TestRestoreClearsLeftovers(t *testing.T) {
+	root, site, loc, _, _ := fakeRestore(t)
+	dir := root + site.Dir()
+	write(t, dir+".keel-restore/half/unpacked.txt", "x")
+	write(t, dir+".keel-old/old.txt", "x")
+	if res, log := runRestore(t, protocol.BackupRestore{Location: loc, Site: &site}); !res.OK {
+		t.Fatalf("%+v\n%s", res, log)
+	}
+	for _, gone := range []string{dir + ".keel-restore", dir + ".keel-old"} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind", gone)
+		}
+	}
+	if b, _ := os.ReadFile(dir + "/public/index.php"); string(b) != "<?php echo 'hi';\n" {
+		t.Fatalf("index.php = %q", b)
+	}
+}

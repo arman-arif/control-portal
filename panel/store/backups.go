@@ -43,6 +43,7 @@ type Backup struct {
 	// last succeeded.
 	RestoreJobID  *int64     `json:"restore_job_id"`
 	RestoreStatus *string    `json:"restore_status"`
+	RestoreError  *string    `json:"restore_error"`
 	RestoredAt    *time.Time `json:"restored_at"`
 }
 
@@ -50,7 +51,7 @@ type Backup struct {
 var ErrRestorePending = errors.New("this backup is already being restored")
 
 const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, location, status, size, manifest, error, job_id, created_at, finished_at,
-	restore_job_id, (SELECT j.status FROM jobs j WHERE j.id = restore_job_id), restored_at`
+	restore_job_id, (SELECT j.status FROM jobs j WHERE j.id = restore_job_id), (SELECT j.error FROM jobs j WHERE j.id = restore_job_id), restored_at`
 
 // restoreIdle is true while a backup isn't being restored.
 const restoreIdle = `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = restore_job_id AND j.status IN ('queued', 'running'))`
@@ -59,7 +60,7 @@ func scanBackup(row pgx.Row) (Backup, error) {
 	var b Backup
 	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.Location,
 		&b.Status, &b.Size, &b.Manifest, &b.Error, &b.JobID, &b.CreatedAt, &b.FinishedAt,
-		&b.RestoreJobID, &b.RestoreStatus, &b.RestoredAt)
+		&b.RestoreJobID, &b.RestoreStatus, &b.RestoreError, &b.RestoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ErrNotFound
 	}

@@ -94,6 +94,7 @@ export function BackupList({ backups, online, onChange, withNames = false }) {
               </Button>
             </div>
             {b.error && <p className="mt-1 text-xs text-red-600">{b.error}</p>}
+            {b.restore_status === 'failed' && <p className="mt-1 text-xs text-red-600">The latest restore failed: {b.restore_error}</p>}
             {open === b.id && (
               <div className="mt-3 space-y-3">
                 <p className="text-xs text-slate-500">
@@ -159,15 +160,16 @@ function RestoreForm({ backup, online, onDone }) {
         <h3 className="text-sm font-medium text-red-700">Restore this backup</h3>
         <p className="mt-1 text-xs text-slate-600">
           What you tick is replaced by its state in this backup: files added since are removed, and each database is emptied and loaded from the
-          backup. The backup's files are checked first, so a damaged backup changes nothing.
+          backup. The backup's files are checked first, so a damaged backup changes nothing, and a copy of each database is kept until it has
+          loaded, so a failed load puts it back. The server needs room for a second copy of the site and of each database while it runs.
         </p>
       </div>
       {isSite && (
         <div className="space-y-1">
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={files} disabled={siteGone} onChange={(e) => setFiles(e.target.checked)} />
+            <input type="checkbox" checked={files} onChange={(e) => setFiles(e.target.checked)} />
             The site's files
-            {siteGone && <span className="text-xs text-slate-500">(the site has been deleted)</span>}
+            {siteGone && <span className="text-xs text-slate-500">(the site was deleted: create {backup.label} again on this server first)</span>}
           </label>
           {files && (
             <label className="ml-6 flex items-center gap-2 text-sm">

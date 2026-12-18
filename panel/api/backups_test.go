@@ -299,10 +299,34 @@ func TestRestore(t *testing.T) {
 	eventually(t, func() bool {
 		return c.do("POST", restore, map[string]any{"confirm": "example.com", "databases": []string{"shop"}}, nil) == 409
 	})
-	// Nor can files of a site that has been deleted.
+	// Nor can files of a site that has been deleted...
 	c.do("DELETE", fmt.Sprintf("/api/sites/%d", site.Site.ID), nil, nil)
 	reply(protocol.JobResult{OK: true})
+	eventually(t, func() bool { return c.do("GET", fmt.Sprintf("/api/sites/%d", site.Site.ID), nil, nil) == 404 })
+	if code := c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true}, nil); code != 409 {
+		t.Fatalf("files of a deleted site = %d", code)
+	}
+	// ...until it is created again: then they go into the new site.
+	var again siteResponse
+	c.do("POST", fmt.Sprintf("/api/servers/%d/sites", sid), map[string]any{"domain": "example.com", "php_version": "8.3"}, &again)
+	reply(protocol.JobResult{OK: true})
 	eventually(t, func() bool {
-		return c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true}, nil) == 409
+		return c.do("POST", restore, map[string]any{"confirm": "example.com", "files": true}, nil) == 202
 	})
+	_, job = reply(protocol.JobResult{Error: "loading shop: ERROR 1064; shop was put back as it was"})
+	p = protocol.BackupRestore{}
+	json.Unmarshal(job.Params, &p)
+	if p.Site == nil || p.Site.Domain != "example.com" {
+		t.Fatalf("restore into the new site: %+v", p)
+	}
+	// A failed restore shows on the backup, with its error.
+	var list struct{ Backups []store.Backup }
+	eventually(t, func() bool {
+		c.do("GET", fmt.Sprintf("/api/servers/%d/backups", sid), nil, &list)
+		b := list.Backups[0]
+		return b.RestoreStatus != nil && *b.RestoreStatus == store.JobFailed
+	})
+	if e := list.Backups[0].RestoreError; e == nil || !strings.Contains(*e, "put back") {
+		t.Fatalf("restore error = %v", e)
+	}
 }
