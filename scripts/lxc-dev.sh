@@ -7,9 +7,11 @@
 #                   in for Let's Encrypt (optional: `pebble` creates it)
 #   keel-s3         Ubuntu 24.04 running versitygw, an S3-compatible server
 #                   for backup storage (optional: `s3` creates it)
+#   keel-mail       Ubuntu 24.04 running Mailpit, an SMTP server that keeps
+#                   every message for reading in a browser (`mail` creates it)
 #
 # Usage: scripts/lxc-dev.sh up | down | reset | env | link NAME 'INSTALL COMMAND'
-#        scripts/lxc-dev.sh pebble | acme-host VPS DOMAIN... | s3
+#        scripts/lxc-dev.sh pebble | acme-host VPS DOMAIN... | s3 | mail
 #
 # For HTTPS tests, run `pebble`, set KEEL_ACME_SERVER from `env`, and point
 # each test domain at its VPS with `acme-host`, for example
@@ -34,6 +36,8 @@ PEBBLE=keel-pebble
 S3=keel-s3
 # versitygw serves a folder over S3; MinIO no longer publishes binaries.
 VERSITYGW_VERSION=1.12.0
+MAIL=keel-mail
+MAILPIT_VERSION=1.35.1
 VPSES=(keel-vps-noble:noble keel-vps-jammy:jammy)
 BRIDGE=lxcbr0
 
@@ -173,6 +177,35 @@ keel: S3 storage for backups (Settings, Backup storage):
   secret key keel-dev-secret
 EOF
 }
+cmd_mail() {
+	ensure "$MAIL" noble
+	lxc-attach -n "$MAIL" -- env V="$MAILPIT_VERSION" bash -euc '
+		if ! command -v mailpit >/dev/null; then
+			echo "keel: installing Mailpit $V in keel-mail"
+			command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null; }
+			curl -fsSL "https://github.com/axllent/mailpit/releases/download/v$V/mailpit-linux-amd64.tar.gz" | tar -xz -C /usr/local/bin mailpit
+		fi
+		cat >/etc/systemd/system/keel-mail.service <<UNIT
+[Unit]
+Description=Mailpit SMTP server for Keel
+After=network-online.target
+[Service]
+ExecStart=/usr/local/bin/mailpit --smtp 0.0.0.0:1025 --listen 0.0.0.0:8025
+Restart=always
+[Install]
+WantedBy=multi-user.target
+UNIT
+		systemctl daemon-reload
+		systemctl enable keel-mail >/dev/null 2>&1
+		systemctl restart keel-mail'
+	local ip
+	ip=$(ip_of "$MAIL")
+	cat <<EOF
+keel: email for alerts (Settings, Email):
+  SMTP server $ip, port 1025, encryption None, no user name
+  read what Keel sends at http://$ip:8025
+EOF
+}
 cmd_acme_host() { # vps domain...
 	[ $# -ge 2 ] || { echo "usage: $0 acme-host VPS DOMAIN..." >&2; exit 2; }
 	local vps=$1 ip
@@ -199,7 +232,7 @@ cmd_up() {
 }
 
 cmd_down() {
-	for n in "$DB" "$PEBBLE" "$S3" "${VPSES[@]%%:*}"; do
+	for n in "$DB" "$PEBBLE" "$S3" "$MAIL" "${VPSES[@]%%:*}"; do
 		running "$n" && lxc-stop -n "$n" && echo "keel: stopped $n"
 	done
 	return 0
@@ -225,6 +258,7 @@ env) cmd_env ;;
 link) shift; cmd_link "$@" ;;
 pebble) cmd_pebble ;;
 s3) cmd_s3 ;;
+mail) cmd_mail ;;
 acme-host) shift; cmd_acme_host "$@" ;;
-*) echo "usage: $0 up | down | reset | env | link NAME 'INSTALL COMMAND' | pebble | acme-host VPS DOMAIN... | s3" >&2; exit 2 ;;
+*) echo "usage: $0 up | down | reset | env | link NAME 'INSTALL COMMAND' | pebble | acme-host VPS DOMAIN... | s3 | mail" >&2; exit 2 ;;
 esac
