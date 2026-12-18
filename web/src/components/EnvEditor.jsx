@@ -66,6 +66,7 @@ export function EnvTab({ site, online }) {
           <>
             {file && !file.exists && <p className="text-sm text-slate-500">There is no .env file yet. Saving creates it.</p>}
             <textarea
+              aria-label=".env contents"
               className="block h-96 w-full rounded-md border border-slate-300 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 shadow-sm"
               value={text}
               onChange={(e) => {

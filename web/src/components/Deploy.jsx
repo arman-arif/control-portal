@@ -280,6 +280,7 @@ function ScriptCard({ site, onChange }) {
           <code className="font-mono">.env</code> file is left alone. <code className="font-mono">php</code> is PHP {site.php_version}.
         </p>
         <textarea
+          aria-label="Deploy script"
           className="block h-64 w-full rounded-md border border-slate-300 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 shadow-sm"
           value={script}
           onChange={(e) => setScript(e.target.value)}
