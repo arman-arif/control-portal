@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -43,7 +42,9 @@ func runQueuedJob(ctx context.Context, send sendFunc, id string, job protocol.Jo
 
 	switch job.Action {
 	case protocol.ActionPackagesRefresh:
-		return runStreamed(ctx, send, id, aptCommand(ctx, "update"))
+		update := cmdStep("apt-get", "update")
+		update.args = append(append([]string{"apt-get"}, aptOptions[:2]...), "update")
+		return runSteps(ctx, send, id, []step{phpRepoStep(false), update})
 	case protocol.ActionStackInstall:
 		return runStackInstall(ctx, send, id, job.Params)
 	case protocol.ActionSiteCreate, protocol.ActionSiteUpdate, protocol.ActionSiteDelete, protocol.ActionSiteSSLIssue:
@@ -114,23 +115,6 @@ func runStackInstall(ctx context.Context, send sendFunc, id string, raw json.Raw
 		return protocol.JobResult{Error: conflict}
 	}
 	return runSteps(ctx, send, id, stackRecipe(p))
-}
-
-func aptCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "apt-get", append(append([]string{}, aptOptions[:2]...), args...)...)
-	cmd.Env = commandEnv()
-	return cmd
-}
-
-// runStreamed runs cmd with its stdout and stderr sent to the panel as
-// job_log messages while it runs.
-func runStreamed(ctx context.Context, send sendFunc, id string, cmd *exec.Cmd) protocol.JobResult {
-	w := newLogWriter(func(text string) { send(protocol.TypeJobLog, id, protocol.JobLog{Text: text}) })
-	cmd.Stdout, cmd.Stderr = w, w
-	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
-	w.Close()
-	return commandResult(ctx, err)
 }
 
 // logWriter collects output and flushes it in chunks of at most

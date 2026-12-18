@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -129,26 +127,13 @@ func TestLogWriterChunks(t *testing.T) {
 	}
 }
 
-func TestRunStreamed(t *testing.T) {
-	var mu sync.Mutex
-	var logs strings.Builder
-	send := func(typ, id string, v any) error {
-		mu.Lock()
-		defer mu.Unlock()
-		if l, ok := v.(protocol.JobLog); ok && typ == protocol.TypeJobLog && id == "j1" {
-			logs.WriteString(l.Text)
-		}
-		return nil
+func TestQueuedJobOutput(t *testing.T) {
+	var logs logCapture
+	res := runSteps(context.Background(), logs.send, "j1", []step{cmdStep("sh", "-c", "echo out; echo err >&2")})
+	if got := logs.text.String(); !res.OK || !strings.Contains(got, "out\n") || !strings.Contains(got, "err\n") {
+		t.Fatalf("res=%+v logs=%q", res, got)
 	}
-	res := runStreamed(context.Background(), send, "j1", exec.Command("sh", "-c", "echo out; echo err >&2"))
-	if !res.OK || !strings.Contains(logs.String(), "out\n") || !strings.Contains(logs.String(), "err\n") {
-		t.Fatalf("res=%+v logs=%q", res, logs.String())
-	}
-	res = runStreamed(context.Background(), send, "j1", exec.Command("sh", "-c", "exit 3"))
-	if res.OK || res.Error != "command exited with status 3" {
-		t.Fatalf("failing command: %+v", res)
-	}
-	if res := runQueuedJob(context.Background(), send, "j1", protocol.Job{Action: "shell.exec"}); res.OK {
+	if res := runQueuedJob(context.Background(), logs.send, "j1", protocol.Job{Action: "shell.exec"}); res.OK {
 		t.Fatal("unknown action must be rejected")
 	}
 }

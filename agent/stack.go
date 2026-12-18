@@ -54,26 +54,41 @@ func commandEnv() []string {
 // or WordPress site needs.
 var phpExtensions = []string{"fpm", "cli", "common", "mysql", "sqlite3", "curl", "mbstring", "xml", "zip", "bcmath", "intl", "gd", "opcache", "readline", "redis"}
 
-// stackRecipe returns the steps that install a validated component.
+// stackRecipe returns the steps that install a validated component. Each
+// starts by replacing the deprecated PHP PPA, if the server still has it,
+// because apt-get update fails while it is listed.
 func stackRecipe(p protocol.StackInstall) []step {
+	if p.Component == protocol.ComponentPHP {
+		return phpRecipe(p.Version)
+	}
+	if steps := otherRecipe(p); steps != nil {
+		return append([]step{phpRepoStep(false)}, steps...)
+	}
+	return nil
+}
+
+func phpRecipe(version string) []step {
+	pkgs := make([]string, 0, len(phpExtensions)+1)
+	for _, ext := range phpExtensions {
+		pkgs = append(pkgs, "php"+version+"-"+ext)
+	}
+	if version == "7.4" {
+		pkgs = append(pkgs, "php7.4-json") // built in from PHP 8.0
+	}
+	return []step{
+		phpRepoStep(false),
+		aptUpdate(),
+		aptInstall("ca-certificates"),
+		phpRepoStep(true),
+		aptUpdate(),
+		aptInstall(pkgs...),
+	}
+}
+
+func otherRecipe(p protocol.StackInstall) []step {
 	switch p.Component {
 	case protocol.ComponentNginx:
 		return []step{aptUpdate(), aptInstall("nginx")}
-	case protocol.ComponentPHP:
-		pkgs := make([]string, 0, len(phpExtensions)+1)
-		for _, ext := range phpExtensions {
-			pkgs = append(pkgs, "php"+p.Version+"-"+ext)
-		}
-		if p.Version == "7.4" {
-			pkgs = append(pkgs, "php7.4-json") // built in from PHP 8.0
-		}
-		return []step{
-			aptUpdate(),
-			aptInstall("software-properties-common"),
-			cmdStep("add-apt-repository", "-y", "--no-update", "ppa:ondrej/php"),
-			aptUpdate(),
-			aptInstall(pkgs...),
-		}
 	case protocol.ComponentMySQL:
 		return []step{aptUpdate(), aptInstall("mysql-server")}
 	case protocol.ComponentMariaDB:

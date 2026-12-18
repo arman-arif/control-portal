@@ -21,7 +21,7 @@ const (
 // Components lists the installable components in display order.
 var Components = []string{ComponentNginx, ComponentPHP, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentNodeJS, ComponentCertbot, ComponentComposer}
 
-// PHPVersions are the PHP versions Keel installs, from the ondrej/php PPA.
+// PHPVersions are the PHP versions Keel installs, from packages.sury.org.
 var PHPVersions = []string{"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
 
 // NodeVersions are the Node.js major versions Keel installs, from NodeSource.
