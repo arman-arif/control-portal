@@ -159,6 +159,8 @@ func (r *Runner) finishLocked(ctx context.Context, serverID int64, run *running,
 		log.Printf("finishing job %d: %v", run.jobID, err)
 		return
 	}
+	// OnFinish runs under r.mu: it may queue jobs in the store, which the
+	// runner then starts, but must not call back into the runner.
 	if r.OnFinish != nil {
 		r.OnFinish(ctx, job)
 	}
