@@ -8,6 +8,7 @@ import { JobLog, JobStatus, jobLabel } from '../components/Jobs.jsx'
 import { SiteStatus, parseNames, sitePending } from '../components/Sites.jsx'
 import { DeploymentsTab } from '../components/Deploy.jsx'
 import { EnvTab } from '../components/EnvEditor.jsx'
+import { SiteBackupsTab } from '../components/Backups.jsx'
 import { timeAgo } from '../format.js'
 
 export default function SiteDetail() {
@@ -18,7 +19,7 @@ export default function SiteDetail() {
   const { data: stats } = usePolling(() => (site ? api.stats(site.server_id) : Promise.resolve(null)), 5000, site?.server_id)
   const [openJob, setOpenJob] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = ['deployments', 'environment'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
+  const tab = ['deployments', 'environment', 'backups'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
   // Once a delete has gone through, the site is gone: go back to its server.
   const [lastServer, setLastServer] = useState(null)
@@ -63,6 +64,7 @@ export default function SiteDetail() {
           ['overview', 'Overview'],
           ['deployments', 'Deployments'],
           ['environment', 'Environment'],
+          ['backups', 'Backups'],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -80,6 +82,7 @@ export default function SiteDetail() {
 
       {tab === 'deployments' && <DeploymentsTab site={site} online={!!server?.online} onChange={refresh} />}
       {tab === 'environment' && server && <EnvTab site={site} online={server.online} />}
+      {tab === 'backups' && <SiteBackupsTab site={site} online={!!server?.online} />}
       {tab === 'overview' && (
         <>
           <Card>
@@ -296,7 +299,7 @@ function DeleteCard({ site, onDeleted }) {
         <h2 className="font-medium text-red-700">Delete site</h2>
         <p className="text-sm text-slate-600">
           Removes the site's Nginx config and PHP-FPM pool, so the server stops serving it. The files in {site.dir} stay unless you choose
-          otherwise.
+          otherwise. Backups of the site are kept; find them on the server's Backups tab.
         </p>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} />

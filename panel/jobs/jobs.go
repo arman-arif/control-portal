@@ -70,6 +70,14 @@ func (r *Runner) Enqueue(ctx context.Context, userID, serverID int64, ref store.
 	return job, nil
 }
 
+// Dispatch starts the next queued job of a server if it is idle, for jobs the
+// store queued itself, inside a transaction with other changes.
+func (r *Runner) Dispatch(ctx context.Context, serverID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dispatchLocked(ctx, serverID)
+}
+
 // Connected starts waiting work for a server whose agent just connected.
 func (r *Runner) Connected(ctx context.Context, serverID int64) {
 	r.mu.Lock()

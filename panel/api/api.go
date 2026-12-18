@@ -57,6 +57,7 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 		a.jobFinished(ctx, job)
 		a.databaseJobFinished(ctx, job)
 		a.deployJobFinished(ctx, job)
+		a.backupJobFinished(ctx, job)
 	}
 	a.jobs.Prepare = func(ctx context.Context, job store.Job) (json.RawMessage, error) {
 		if job.Action == protocol.ActionSiteDeploy {
@@ -121,6 +122,14 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/database-users/{id}/password", a.requireUser(a.handleRevealDBPassword))
 	mux.Handle("POST /api/database-users/{id}/password", a.requireUser(a.handleResetDBPassword))
 	mux.Handle("DELETE /api/database-users/{id}", a.requireUser(a.handleDeleteDBUser))
+
+	mux.Handle("GET /api/sites/{id}/backups", a.requireUser(a.handleListSiteBackups))
+	mux.Handle("POST /api/sites/{id}/backups", a.requireUser(a.handleCreateSiteBackup))
+	mux.Handle("PUT /api/sites/{id}/backup-databases", a.requireUser(a.handleSetSiteBackupDatabases))
+	mux.Handle("GET /api/databases/{id}/backups", a.requireUser(a.handleListDatabaseBackups))
+	mux.Handle("POST /api/databases/{id}/backups", a.requireUser(a.handleCreateDatabaseBackup))
+	mux.Handle("GET /api/servers/{id}/backups", a.requireUser(a.handleListServerBackups))
+	mux.Handle("DELETE /api/backups/{id}", a.requireUser(a.handleDeleteBackup))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 

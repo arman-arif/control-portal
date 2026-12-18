@@ -23,6 +23,7 @@ type Job struct {
 	SiteID     *int64          `json:"site_id"`
 	DatabaseID *int64          `json:"database_id"`
 	DBUserID   *int64          `json:"database_user_id"`
+	BackupID   *int64          `json:"backup_id"`
 	Action     string          `json:"action"`
 	Params     json.RawMessage `json:"params"`
 	Status     string          `json:"status"`
@@ -33,11 +34,11 @@ type Job struct {
 	Result     json.RawMessage `json:"result,omitempty"`
 }
 
-const jobCols = `id, server_id, site_id, database_id, database_user_id, action, params, status, error, created_at, started_at, finished_at, result`
+const jobCols = `id, server_id, site_id, database_id, database_user_id, backup_id, action, params, status, error, created_at, started_at, finished_at, result`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.ServerID, &j.SiteID, &j.DatabaseID, &j.DBUserID, &j.Action, &j.Params, &j.Status, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Result)
+	err := row.Scan(&j.ID, &j.ServerID, &j.SiteID, &j.DatabaseID, &j.DBUserID, &j.BackupID, &j.Action, &j.Params, &j.Status, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Result)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return j, ErrNotFound
 	}
