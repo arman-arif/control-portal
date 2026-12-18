@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
 import { Button, Card, CopyBox, ErrorNote, Field, Spinner } from './ui.jsx'
 import { SiteStatus as Status } from './Sites.jsx'
+import { DatabaseBackups } from './Backups.jsx'
 
 const NAME_HINT = 'Lower-case letters, digits and underscores, starting with a letter.'
 
@@ -48,6 +49,7 @@ function DatabaseList({ serverId, online, data, onChange, onPassword }) {
   const [withUser, setWithUser] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [backupsOf, setBackupsOf] = useState(null)
 
   const create = async (e) => {
     e.preventDefault()
@@ -112,13 +114,22 @@ function DatabaseList({ serverId, online, data, onChange, onPassword }) {
               <span className="text-sm text-slate-500">{db.users.length ? `Used by ${db.users.join(', ')}` : 'No users'}</span>
               {db.status === 'failed' && <span className="w-full text-xs text-red-600">{db.error}</span>}
               <Button
-                variant="danger"
+                variant="secondary"
                 className="ml-auto px-2.5 py-1 text-xs"
+                aria-expanded={backupsOf === db.id}
+                onClick={() => setBackupsOf(backupsOf === db.id ? null : db.id)}
+              >
+                Backups
+              </Button>
+              <Button
+                variant="danger"
+                className="px-2.5 py-1 text-xs"
                 disabled={!online || db.status === 'deleting'}
                 onClick={() => remove(db)}
               >
                 Drop
               </Button>
+              {backupsOf === db.id && <DatabaseBackups database={db} online={online} />}
             </li>
           ))}
         </ul>

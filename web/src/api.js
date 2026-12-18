@@ -60,6 +60,13 @@ export const api = {
   dbUserPassword: (id) => request('GET', `/api/database-users/${id}/password`),
   resetDBUserPassword: (id) => request('POST', `/api/database-users/${id}/password`),
   deleteDBUser: (id) => request('DELETE', `/api/database-users/${id}`),
+
+  siteBackups: (siteId) => request('GET', `/api/sites/${siteId}/backups`),
+  setSiteBackupDatabases: (siteId, databaseIds) => request('PUT', `/api/sites/${siteId}/backup-databases`, { database_ids: databaseIds }),
+  createSiteBackup: (siteId) => request('POST', `/api/sites/${siteId}/backups`),
+  databaseBackups: (databaseId) => request('GET', `/api/databases/${databaseId}/backups`),
+  createDatabaseBackup: (databaseId) => request('POST', `/api/databases/${databaseId}/backups`),
+  deleteBackup: (id) => request('DELETE', `/api/backups/${id}`),
   setRepository: (id, repoUrl, branch, installationId) =>
     request('PUT', `/api/sites/${id}/repository`, { repo_url: repoUrl, branch, installation_id: installationId ?? null }),
   githubApp: () => request('GET', '/api/github-app'),

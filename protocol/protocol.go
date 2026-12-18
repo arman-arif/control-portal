@@ -128,7 +128,7 @@ func IsQueuedAction(action string) bool {
 	switch action {
 	case ActionPackagesRefresh, ActionStackInstall, ActionSiteCreate, ActionSiteUpdate, ActionSiteDelete, ActionSiteSSLIssue,
 		ActionDBCreate, ActionDBDrop, ActionDBUserCreate, ActionDBUserGrants, ActionDBUserDrop,
-		ActionSiteDeployKey, ActionSiteDeploy:
+		ActionSiteDeployKey, ActionSiteDeploy, ActionBackupCreate, ActionBackupDelete:
 		return true
 	}
 	return false

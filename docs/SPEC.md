@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (November 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 has not started.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: on-demand local backups are done.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -149,3 +149,12 @@ Milestone 3 (October and November 2026):
 10. **Versions offered**: PHP 7.4 to 8.5 (packages.sury.org, see 12) and Node.js 22, 24 and 26 (NodeSource), the release lines still supported upstream; the plan's Node 18 and 20 had reached end of life.
 11. **Testing**: unprivileged LXC containers stand in for VPSes and run PostgreSQL, and Pebble stands in for Let's Encrypt (`scripts/lxc-dev.sh`). Any PostgreSQL, including Docker, works for the panel.
 12. **PHP repository** (December 2026): PHP comes from packages.sury.org, set up as its README does (the `debsuryorg-archive-keyring` package and `/etc/apt/sources.list.d/php.sources`). The ondrej/php PPA stopped getting builds on 2026-11-20 and changed its Release label, which makes `apt-get update` fail, so every stack install and package refresh first replaces the PPA on servers that still list it.
+
+Milestone 4 (December 2026):
+
+13. **Order**: hosting first (backups, staging, alerts), then the server tools.
+14. **Backups are Keel's own archives**: per backup a `files.tar.gz` of the site folder, a gzipped `mysqldump` per database, and a `manifest.json` with each file's size and SHA-256, written last. `tar` runs as the site user, so it reads only what the site can; dumps run as database root over the socket. Not restic: plain files that can be inspected and restored by hand.
+15. **What a backup holds**: either a site (its folder, `.env` included, plus the databases chosen for it, possibly none) or one database on its own. Backup jobs point at their backup, not at the site or database, so a failed backup never marks a site or database as failed.
+16. **Where**: on the server in `/var/backups/keel` (root only, outside every site's home), and later S3-compatible storage through `minio-go` v7.0.98, the last release that builds on Go 1.24. A local backup first checks there is room for the uncompressed size plus 256 MB, so it can't fill the disk.
+17. **No encryption by Keel**: archives are plain, so storage buckets must be private (server-side encryption can be switched on in the bucket).
+18. **Alert email** will go through SMTP set on the Settings page, its password sealed like other secrets.

@@ -1,0 +1,233 @@
+// Backups of a site (its folder and chosen databases) or of one database.
+import { useEffect, useState } from 'react'
+import { api } from '../api.js'
+import { usePolling } from '../usePolling.js'
+import { Button, Card, ErrorNote, Spinner } from './ui.jsx'
+import { JobLog } from './Jobs.jsx'
+import { formatBytes, timeAgo } from '../format.js'
+
+const statusStyles = {
+  running: 'bg-indigo-50 text-indigo-700',
+  ready: 'bg-emerald-50 text-emerald-700',
+  failed: 'bg-red-50 text-red-700',
+  deleting: 'bg-slate-100 text-slate-600',
+}
+
+function BackupStatus({ status }) {
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusStyles[status] || ''}`}>{status}</span>
+}
+
+// BackupList shows backups newest first, each with its job's log on demand.
+export function BackupList({ backups, online, onChange }) {
+  const [open, setOpen] = useState(null)
+  const [error, setError] = useState('')
+
+  const remove = async (b) => {
+    if (!confirm(`Delete the backup from ${new Date(b.created_at).toLocaleString()}? Its files are removed from the server.`)) return
+    setError('')
+    try {
+      await api.deleteBackup(b.id)
+      onChange()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  if (!backups) {
+    return (
+      <div className="px-5 py-6">
+        <Spinner />
+      </div>
+    )
+  }
+  if (backups.length === 0) return <p className="px-5 py-6 text-sm text-slate-500">No backups yet.</p>
+  return (
+    <>
+      <ErrorNote>{error}</ErrorNote>
+      <ul className="divide-y divide-slate-100">
+        {backups.map((b) => (
+          <li key={b.id} className="px-5 py-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <button
+                className="flex items-center gap-3 text-left text-sm hover:underline"
+                onClick={() => setOpen(open === b.id ? null : b.id)}
+                aria-expanded={open === b.id}
+              >
+                <BackupStatus status={b.status} />
+                <span title={new Date(b.created_at).toLocaleString()}>{timeAgo(b.created_at)}</span>
+              </button>
+              {b.status === 'ready' && <span className="text-sm text-slate-500">{formatBytes(b.size)}</span>}
+              <span className="text-sm text-slate-500">
+                {b.kind === 'site'
+                  ? b.databases.length
+                    ? `Files and ${b.databases.join(', ')}`
+                    : 'Files only'
+                  : `Database ${b.databases[0]}`}
+              </span>
+              <Button
+                variant="danger"
+                className="ml-auto px-2.5 py-1 text-xs"
+                disabled={!online || b.status === 'running' || b.status === 'deleting'}
+                onClick={() => remove(b)}
+              >
+                Delete
+              </Button>
+            </div>
+            {b.error && <p className="mt-1 text-xs text-red-600">{b.error}</p>}
+            {open === b.id && (
+              <div className="mt-3 space-y-2">
+                <p className="text-xs text-slate-500">
+                  On the server in <code className="font-mono">/var/backups/keel/{b.location}</code>
+                </p>
+                {b.job_id && <JobLog jobId={b.job_id} />}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+// SiteBackupsTab is the Backups tab of a site: what goes into its backups,
+// a button to make one now, and the list.
+export function SiteBackupsTab({ site, online }) {
+  const { data, error, refresh } = usePolling(() => api.siteBackups(site.id), 3000, site.id)
+  const [picked, setPicked] = useState(null) // database IDs while editing
+  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+
+  const chosen = data?.databases.map((d) => d.id) ?? []
+  useEffect(() => setPicked(null), [site.id])
+  const current = picked ?? chosen
+  const changed = picked !== null && (picked.length !== chosen.length || picked.some((id) => !chosen.includes(id)))
+  const pending = data?.backups.some((b) => b.status === 'running')
+
+  const save = async () => {
+    setActionError('')
+    setSaving(true)
+    try {
+      await api.setSiteBackupDatabases(site.id, picked)
+      await refresh()
+      setPicked(null)
+    } catch (err) {
+      setActionError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const backUp = async () => {
+    setActionError('')
+    setBusy(true)
+    try {
+      await api.createSiteBackup(site.id)
+      await refresh()
+    } catch (err) {
+      setActionError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggle = (id) => setPicked(current.includes(id) ? current.filter((x) => x !== id) : [...current, id])
+
+  return (
+    <div className="space-y-6">
+      <Card className="space-y-4 p-5">
+        <div>
+          <h2 className="font-medium">What a backup holds</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            The site folder <code className="font-mono">{site.dir}</code>, <code className="font-mono">.env</code> included, and the
+            databases ticked here. Backups are kept on the server in <code className="font-mono">/var/backups/keel</code>, readable
+            only by root.
+          </p>
+        </div>
+        {error && <ErrorNote>{error.message}</ErrorNote>}
+        {data &&
+          (data.available.length === 0 ? (
+            <p className="text-sm text-slate-500">There are no databases on this server, so backups hold the site folder only.</p>
+          ) : (
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium text-slate-700">Databases</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {data.available.map((d) => (
+                  <label key={d.id} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={current.includes(d.id)} onChange={() => toggle(d.id)} />
+                    <span className="font-mono">{d.name}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+        {changed && (
+          <div className="flex gap-2">
+            <Button className="px-2.5 py-1 text-xs" onClick={save} disabled={saving}>
+              {saving && <Spinner />}
+              Save
+            </Button>
+            <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => setPicked(null)}>
+              Cancel
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <div className="flex items-center border-b border-slate-100 px-5 py-3">
+          <h2 className="font-medium">Backups</h2>
+          <Button className="ml-auto px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || changed || !online || site.status !== 'active'}>
+            {(busy || pending) && <Spinner />}
+            {pending ? 'Backing up…' : 'Back up now'}
+          </Button>
+        </div>
+        {actionError && (
+          <div className="px-5 pt-3">
+            <ErrorNote>{actionError}</ErrorNote>
+          </div>
+        )}
+        <BackupList backups={data?.backups} online={online} onChange={refresh} />
+      </Card>
+    </div>
+  )
+}
+
+// DatabaseBackups lists one database's own backups, with a button to make one.
+export function DatabaseBackups({ database, online }) {
+  const { data, error, refresh } = usePolling(() => api.databaseBackups(database.id), 3000, database.id)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const pending = data?.backups.some((b) => b.status === 'running')
+
+  const backUp = async () => {
+    setActionError('')
+    setBusy(true)
+    try {
+      await api.createDatabaseBackup(database.id)
+      await refresh()
+    } catch (err) {
+      setActionError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 w-full rounded-md border border-slate-200">
+      <div className="flex items-center border-b border-slate-100 px-5 py-2">
+        <h3 className="text-sm font-medium">Backups of {database.name}</h3>
+        <Button className="ml-auto px-2.5 py-1 text-xs" onClick={backUp} disabled={busy || pending || !online || database.status !== 'active'}>
+          {(busy || pending) && <Spinner />}
+          {pending ? 'Backing up…' : 'Back up now'}
+        </Button>
+      </div>
+      {(error || actionError) && (
+        <div className="px-5 pt-3">
+          <ErrorNote>{actionError || error.message}</ErrorNote>
+        </div>
+      )}
+      <BackupList backups={data?.backups} online={online} onChange={refresh} />
+    </div>
+  )
+}

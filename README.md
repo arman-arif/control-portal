@@ -2,7 +2,7 @@
 
 Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cloudways-style managed hosting and aaPanel-style server tools in one place. See [docs/SPEC.md](docs/SPEC.md) for the full blueprint.
 
-## What works today (v1: milestones 2 and 3)
+## What works today (v1, and milestone 4 under way)
 
 - Create the owner account and log in
 - Add a server and get a one-line install command
@@ -19,6 +19,7 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - Deploys: deploy a site from GitHub (a private repository through the site's own deploy key, or a public one) by hand or on every push through a signed webhook; an editable deploy script runs as the site user, with live logs and a history
 - GitHub App (optional): create one for your account or organization from Settings, then let sites deploy private repositories through it with short-lived tokens and a single webhook
 - Environment: edit a site's `.env` file from its page; it is read from and saved straight to the server, and Keel keeps no copy
+- Backups: back up a site (its folder, `.env` included, and the databases you choose for it) or a single database on demand; backups are kept on the server in `/var/backups/keel`, readable only by root, and can be deleted from the panel
 
 ## Layout
 
