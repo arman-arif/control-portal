@@ -22,6 +22,8 @@ type smtpInput struct {
 	From       string `json:"from"`
 	AlertEmail string `json:"alert_email"`
 	To         string `json:"to"` // test only
+	// Alerts are the alerts to send; all of them when left out.
+	Alerts *store.Alerts `json:"alerts"`
 }
 
 func (in smtpInput) server(password string) mail.Server {
@@ -91,7 +93,11 @@ func (a *API) handleSaveSMTP(w http.ResponseWriter, r *http.Request) {
 	if s.Password != "" {
 		sealed = a.cfg.Secrets.Seal([]byte(s.Password))
 	}
-	m := store.SMTP{Host: s.Host, Port: s.Port, TLSMode: s.TLSMode, Username: s.Username, From: s.From, AlertEmail: alert}
+	alerts := store.Alerts{Offline: true, Disk: true, Load: true, Cert: true}
+	if in.Alerts != nil {
+		alerts = *in.Alerts
+	}
+	m := store.SMTP{Host: s.Host, Port: s.Port, TLSMode: s.TLSMode, Username: s.Username, From: s.From, AlertEmail: alert, Alerts: alerts}
 	if err := a.store.SaveSMTP(ctx, userID, m, false, sealed); err != nil {
 		internalError(w, err)
 		return

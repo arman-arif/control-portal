@@ -3,7 +3,14 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
 
-const blank = { host: '', port: 587, tls_mode: 'starttls', username: '', password: '', from: '', alert_email: '' }
+const allAlerts = { offline: true, disk: true, load: true, cert: true }
+const blank = { host: '', port: 587, tls_mode: 'starttls', username: '', password: '', from: '', alert_email: '', alerts: allAlerts }
+const alertKinds = [
+  ['offline', 'A server is offline for more than 5 minutes'],
+  ['disk', 'A disk is more than 90% full'],
+  ['load', 'The load stays above twice the CPUs for 15 minutes'],
+  ['cert', 'A site certificate expires within 14 days (renewal is failing)'],
+]
 
 export function EmailCard() {
   const [saved, setSaved] = useState(undefined) // undefined: loading; null: none
@@ -104,6 +111,20 @@ export function EmailCard() {
             <Field label="Send from" placeholder="Keel <keel@example.com>" value={form.from} onChange={set('from')} required />
             <Field label="Send alerts to (optional)" placeholder="your account's email" value={form.alert_email} onChange={set('alert_email')} />
           </div>
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1 text-sm font-medium text-slate-700">Email me when</legend>
+            {alertKinds.map(([k, label]) => (
+              <label key={k} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.alerts?.[k] ?? true}
+                  onChange={(e) => setForm({ ...form, alerts: { ...form.alerts, [k]: e.target.checked } })}
+                />
+                {label}
+              </label>
+            ))}
+            <p className="text-xs text-slate-500">You also get an email when it's resolved. Checked every minute.</p>
+          </fieldset>
           {message.ok && <p className="text-sm text-emerald-700">{message.ok}</p>}
           <ErrorNote>{message.error}</ErrorNote>
           <div className="flex gap-2">
