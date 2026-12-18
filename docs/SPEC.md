@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: on-demand local backups are done.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is under way, hosting first: on-demand local backups and restore are done.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -158,3 +158,4 @@ Milestone 4 (December 2026):
 16. **Where**: on the server in `/var/backups/keel` (root only, outside every site's home), and later S3-compatible storage through `minio-go` v7.0.98, the last release that builds on Go 1.24. A local backup first checks there is room for the uncompressed size plus 256 MB, so it can't fill the disk.
 17. **No encryption by Keel**: archives are plain, so storage buckets must be private (server-side encryption can be switched on in the bucket).
 18. **Alert email** will go through SMTP set on the Settings page, its password sealed like other secrets.
+19. **Restore** replaces what is chosen (the site's files, each database) with the backup's state. Dump checksums are checked before any database is dropped; the archive is unpacked as the site user into `<site>.keel-restore` and checked while it streams, and only then swapped with the site folder. Before a database is dropped it is dumped to `/var/backups/keel/.before-restore`, and loaded back if the restore's load fails. Leftover folders are removed by the agent as root. Restores and backups don't change a site's status.

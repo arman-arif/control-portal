@@ -39,14 +39,28 @@ type Backup struct {
 	JobID      *int64          `json:"job_id"`
 	CreatedAt  time.Time       `json:"created_at"`
 	FinishedAt *time.Time      `json:"finished_at"`
+	// The latest restore: its job, that job's status, and when a restore
+	// last succeeded.
+	RestoreJobID  *int64     `json:"restore_job_id"`
+	RestoreStatus *string    `json:"restore_status"`
+	RestoreError  *string    `json:"restore_error"`
+	RestoredAt    *time.Time `json:"restored_at"`
 }
 
-const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, location, status, size, manifest, error, job_id, created_at, finished_at`
+// ErrRestorePending means the backup is being restored already.
+var ErrRestorePending = errors.New("this backup is already being restored")
+
+const backupCols = `id, server_id, kind, site_id, database_id, label, databases, storage, location, status, size, manifest, error, job_id, created_at, finished_at,
+	restore_job_id, (SELECT j.status FROM jobs j WHERE j.id = restore_job_id), (SELECT j.error FROM jobs j WHERE j.id = restore_job_id), restored_at`
+
+// restoreIdle is true while a backup isn't being restored.
+const restoreIdle = `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = restore_job_id AND j.status IN ('queued', 'running'))`
 
 func scanBackup(row pgx.Row) (Backup, error) {
 	var b Backup
 	err := row.Scan(&b.ID, &b.ServerID, &b.Kind, &b.SiteID, &b.DatabaseID, &b.Label, &b.Databases, &b.Storage, &b.Location,
-		&b.Status, &b.Size, &b.Manifest, &b.Error, &b.JobID, &b.CreatedAt, &b.FinishedAt)
+		&b.Status, &b.Size, &b.Manifest, &b.Error, &b.JobID, &b.CreatedAt, &b.FinishedAt,
+		&b.RestoreJobID, &b.RestoreStatus, &b.RestoreError, &b.RestoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -145,7 +159,8 @@ func (s *Store) BackupMade(ctx context.Context, id int64, ok bool, errMsg string
 }
 
 // StartBackupDelete marks a backup as being deleted and queues the job that
-// deletes it. A backup that is still being made can't be deleted.
+// deletes it. A backup that is still being made or being restored can't be
+// deleted.
 func (s *Store) StartBackupDelete(ctx context.Context, userID, id int64, action string, params json.RawMessage) (Backup, Job, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -153,7 +168,7 @@ func (s *Store) StartBackupDelete(ctx context.Context, userID, id int64, action 
 	}
 	defer tx.Rollback(ctx)
 	b, err := scanBackup(tx.QueryRow(ctx, `UPDATE backups SET status='deleting', error=''
-		WHERE id=$1 AND user_id=$2 AND status IN ('ready', 'failed') RETURNING `+backupCols, id, userID))
+		WHERE id=$1 AND user_id=$2 AND status IN ('ready', 'failed') AND `+restoreIdle+` RETURNING `+backupCols, id, userID))
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
@@ -163,6 +178,51 @@ func (s *Store) StartBackupDelete(ctx context.Context, userID, id int64, action 
 		return Backup{}, Job{}, err
 	}
 	return b, job, tx.Commit(ctx)
+}
+
+// StartRestore queues the job that restores a ready backup and records it as
+// the backup's latest restore. It returns ErrRestorePending while an earlier
+// restore of the backup hasn't finished, and ErrNotFound for a backup that
+// isn't ready.
+func (s *Store) StartRestore(ctx context.Context, userID, id int64, action string, params json.RawMessage) (Backup, Job, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Backup{}, Job{}, err
+	}
+	defer tx.Rollback(ctx)
+	var idle bool
+	err = tx.QueryRow(ctx, `SELECT `+restoreIdle+` FROM backups WHERE id=$1 AND user_id=$2 AND status='ready' FOR UPDATE`, id, userID).Scan(&idle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Backup{}, Job{}, ErrNotFound
+	} else if err != nil {
+		return Backup{}, Job{}, err
+	}
+	if !idle {
+		return Backup{}, Job{}, ErrRestorePending
+	}
+	var serverID int64
+	if err := tx.QueryRow(ctx, `SELECT server_id FROM backups WHERE id=$1`, id).Scan(&serverID); err != nil {
+		return Backup{}, Job{}, err
+	}
+	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+jobCols, userID, serverID, id, action, params))
+	if err != nil {
+		return Backup{}, Job{}, err
+	}
+	b, err := scanBackup(tx.QueryRow(ctx, `UPDATE backups SET restore_job_id=$2 WHERE id=$1 RETURNING `+backupCols, id, job.ID))
+	if err != nil {
+		return Backup{}, Job{}, err
+	}
+	return b, job, tx.Commit(ctx)
+}
+
+// RestoreFinished records a successful restore.
+func (s *Store) RestoreFinished(ctx context.Context, id int64, ok bool) error {
+	if !ok {
+		return nil
+	}
+	_, err := s.db.Exec(ctx, `UPDATE backups SET restored_at=now() WHERE id=$1`, id)
+	return err
 }
 
 // BackupDeleteFailed puts a backup back as it was when deleting it failed,

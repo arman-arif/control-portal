@@ -76,3 +76,35 @@ func TestBackupManifestSize(t *testing.T) {
 		t.Fatal(m.Size())
 	}
 }
+
+func TestBackupRestoreValidate(t *testing.T) {
+	site := &Site{Domain: "example.com", SystemUser: "k_example_com", WebDir: "public", PHPVersion: "8.3"}
+	siteLoc := BackupLocation(1, BackupKindSite, "example.com", time.Now(), "00000000")
+	dbLoc := BackupLocation(1, BackupKindDatabase, "shop", time.Now(), "00000000")
+	good := []BackupRestore{
+		{Location: siteLoc, Site: site},
+		{Location: siteLoc, Site: site, KeepEnv: true, Databases: []BackupDBTarget{{"shop", "shop"}, {"blog", "blog"}}},
+		{Location: siteLoc, Databases: []BackupDBTarget{{"shop", "shop"}}},
+		{Location: dbLoc, Databases: []BackupDBTarget{{"shop", "shop_staging"}}},
+	}
+	for _, r := range good {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	bad := map[string]BackupRestore{
+		"nothing":                 {Location: siteLoc},
+		"files from a db backup":  {Location: dbLoc, Site: site},
+		"other db from db backup": {Location: dbLoc, Databases: []BackupDBTarget{{"blog", "blog"}}},
+		"bad target":              {Location: siteLoc, Databases: []BackupDBTarget{{"shop", "mysql"}}},
+		"same target twice":       {Location: siteLoc, Databases: []BackupDBTarget{{"shop", "x"}, {"blog", "x"}}},
+		"same source twice":       {Location: siteLoc, Databases: []BackupDBTarget{{"shop", "x"}, {"shop", "y"}}},
+		"invalid site":            {Location: siteLoc, Site: &Site{Domain: "example.com"}},
+		"bad location":            {Location: "../x", Site: site},
+	}
+	for name, r := range bad {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

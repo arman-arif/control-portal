@@ -16,6 +16,9 @@ import (
 const (
 	ActionBackupCreate = "backup.create" // params: Backup
 	ActionBackupDelete = "backup.delete" // params: Backup{Location}
+	// ActionBackupRestore puts a backup's files and databases back. It
+	// replaces the site folder and drops and reloads each database.
+	ActionBackupRestore = "backup.restore" // params: BackupRestore
 )
 
 // Backup kinds: a site's folder with the databases chosen for it, or one
@@ -144,6 +147,62 @@ func (b Backup) Validate() error {
 	case BackupKindDatabase:
 		if b.Site != nil || len(b.Databases) != 1 || b.Databases[0] != name {
 			return errors.New("a database backup holds exactly its own database")
+		}
+	}
+	return nil
+}
+
+// BackupRestore says what to restore from a backup, and where to.
+type BackupRestore struct {
+	Location string `json:"location"`
+	// Site, when set, gets the backup's files: its folder is replaced.
+	Site *Site `json:"site,omitempty"`
+	// KeepEnv keeps the site's current .env instead of the backup's.
+	KeepEnv bool `json:"keep_env,omitempty"`
+	// Databases are loaded from the backup's dumps, each into a database
+	// that is dropped and created again first.
+	Databases []BackupDBTarget `json:"databases,omitempty"`
+}
+
+// BackupDBTarget loads the dump of database Name into database Into.
+type BackupDBTarget struct {
+	Name string `json:"name"`
+	Into string `json:"into"`
+}
+
+func (r BackupRestore) Validate() error {
+	kind, name, err := ParseBackupLocation(r.Location)
+	if err != nil {
+		return err
+	}
+	if r.Site == nil && len(r.Databases) == 0 {
+		return errors.New("choose something to restore")
+	}
+	if r.Site != nil {
+		if kind != BackupKindSite {
+			return errors.New("a database backup has no files to restore")
+		}
+		if err := r.Site.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(r.Databases) > maxBackupDatabases {
+		return fmt.Errorf("at most %d databases in one restore", maxBackupDatabases)
+	}
+	for i, d := range r.Databases {
+		if err := ValidateDBName(d.Name); err != nil {
+			return err
+		}
+		if err := ValidateDBName(d.Into); err != nil {
+			return err
+		}
+		for _, e := range r.Databases[:i] {
+			if e.Into == d.Into || e.Name == d.Name {
+				return fmt.Errorf("database %q is listed twice", d.Into)
+			}
+		}
+		if kind == BackupKindDatabase && d.Name != name {
+			return errors.New("a database backup holds only its own database")
 		}
 	}
 	return nil

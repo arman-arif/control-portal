@@ -317,24 +317,38 @@ type firstLine struct {
 	line   string
 }
 
+// Write looks only at complete lines: output can arrive in pieces that end
+// in the middle of one.
 func (l *firstLine) Write(p []byte) (int, error) {
 	if l.line == "" && len(l.buf) < 4096 {
 		l.buf = append(l.buf, p...)
-		for _, line := range strings.Split(string(l.buf), "\n") {
-			if strings.HasPrefix(line, l.prefix) && !strings.Contains(line, "Exiting with failure status") {
-				l.line = strings.TrimSpace(line)
-				break
-			}
+		if i := strings.LastIndexByte(string(l.buf), '\n'); i >= 0 {
+			l.find(string(l.buf[:i]))
 		}
 	}
 	return l.w.Write(p)
 }
 
+func (l *firstLine) find(text string) {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, l.prefix) && !strings.Contains(line, "Exiting with failure status") {
+			l.line = strings.TrimSpace(line)
+			return
+		}
+	}
+}
+
 func (l *firstLine) wrap(err error) error {
+	if l.line == "" {
+		l.find(string(l.buf)) // output that didn't end with a newline
+	}
 	if l.line != "" {
 		return fmt.Errorf("%s (%w)", l.line, err)
 	}
-	return fmt.Errorf("%s%w", l.prefix, err)
+	if strings.HasSuffix(l.prefix, ": ") {
+		return fmt.Errorf("%s%w", l.prefix, err)
+	}
+	return err
 }
 
 func dumpDatabase(ctx context.Context, out io.Writer, name, path string) (protocol.BackupFile, error) {

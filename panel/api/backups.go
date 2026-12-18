@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -215,6 +216,131 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"backup": b, "job": job})
 }
 
+// handleRestoreBackup restores a ready backup onto its own site and the
+// databases of the same names on its server. Like deleting a site, it needs
+// the site's domain or the database's name typed as confirmation.
+func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "backup not found")
+		return
+	}
+	var in struct {
+		Confirm   string   `json:"confirm"`
+		Files     bool     `json:"files"`
+		KeepEnv   bool     `json:"keep_env"`
+		Databases []string `json:"databases"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, userID := r.Context(), userFrom(r).ID
+	b, err := a.store.GetBackup(ctx, userID, id)
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "backup not found")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	if b.Status != store.BackupReady {
+		writeError(w, http.StatusConflict, "only a finished backup can be restored")
+		return
+	}
+	if in.Confirm != b.Label {
+		writeError(w, http.StatusBadRequest, "type "+b.Label+" to confirm the restore")
+		return
+	}
+	params := protocol.BackupRestore{Location: b.Location, KeepEnv: in.KeepEnv}
+	if in.Files {
+		if b.Kind != protocol.BackupKindSite {
+			writeError(w, http.StatusBadRequest, "a database backup has no files")
+			return
+		}
+		site, ok := a.restoreTarget(w, r, b)
+		if !ok {
+			return
+		}
+		if site.Status != store.SiteActive {
+			writeError(w, http.StatusConflict, "the site can be restored once it is active")
+			return
+		}
+		p := a.siteParams(site)
+		params.Site = &p
+	}
+	if len(in.Databases) > 0 {
+		dbs, err := a.store.ListDatabases(ctx, userID, b.ServerID)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		for _, name := range in.Databases {
+			if !slices.Contains(b.Databases, name) {
+				writeError(w, http.StatusBadRequest, "the backup holds no database "+name)
+				return
+			}
+			i := slices.IndexFunc(dbs, func(d store.Database) bool { return d.Name == name })
+			if i < 0 {
+				writeError(w, http.StatusConflict, "the database "+name+" no longer exists on this server; create it again first")
+				return
+			}
+			if dbs[i].Status != store.DBActive {
+				writeError(w, http.StatusConflict, "the database "+name+" isn't ready")
+				return
+			}
+			params.Databases = append(params.Databases, protocol.BackupDBTarget{Name: name, Into: name})
+		}
+		if inv, ok := a.hub.Inventory(b.ServerID); ok && inv.MySQL == "" && inv.MariaDB == "" {
+			writeError(w, http.StatusConflict, "neither MySQL nor MariaDB is installed on this server")
+			return
+		}
+	}
+	if err := params.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, job, err := a.store.StartRestore(ctx, userID, b.ID, protocol.ActionBackupRestore, mustJSON(params))
+	if errors.Is(err, store.ErrRestorePending) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	} else if isNotFound(err) {
+		writeError(w, http.StatusConflict, "only a finished backup can be restored")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	a.jobs.Dispatch(ctx, b.ServerID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"backup": b, "job": job})
+}
+
+// restoreTarget finds the site a backup's files go back to: its own site,
+// or, once that was deleted, a site created again on the same server with the
+// same domain.
+func (a *API) restoreTarget(w http.ResponseWriter, r *http.Request, b store.Backup) (store.Site, bool) {
+	ctx, userID := r.Context(), userFrom(r).ID
+	if b.SiteID != nil {
+		site, err := a.store.GetSite(ctx, userID, *b.SiteID)
+		if err != nil {
+			internalError(w, err)
+			return site, false
+		}
+		return site, true
+	}
+	sites, err := a.store.ListSites(ctx, userID, b.ServerID)
+	if err != nil {
+		internalError(w, err)
+		return store.Site{}, false
+	}
+	for _, s := range sites {
+		if s.Domain == b.Label {
+			return s, true
+		}
+	}
+	writeError(w, http.StatusConflict, "the site "+b.Label+" was deleted; create it again on this server, then restore its files into it")
+	return store.Site{}, false
+}
+
 // backupJobFinished records what a backup job did.
 func (a *API) backupJobFinished(ctx context.Context, job store.Job) {
 	if job.BackupID == nil {
@@ -235,6 +361,8 @@ func (a *API) backupJobFinished(ctx context.Context, job store.Job) {
 			manifest = job.Result
 		}
 		err = a.store.BackupMade(ctx, *job.BackupID, ok, job.Error, m.Size(), manifest)
+	case protocol.ActionBackupRestore:
+		err = a.store.RestoreFinished(ctx, *job.BackupID, ok)
 	case protocol.ActionBackupDelete:
 		if ok {
 			err = a.store.DeleteBackupRow(ctx, *job.BackupID)
