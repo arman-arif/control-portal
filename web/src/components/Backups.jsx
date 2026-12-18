@@ -18,7 +18,9 @@ function BackupStatus({ status }) {
 }
 
 // BackupList shows backups newest first, each with its job's log on demand.
-export function BackupList({ backups, online, onChange }) {
+// withNames adds what each backup is of, for lists that mix sites and
+// databases.
+export function BackupList({ backups, online, onChange, withNames = false }) {
   const [open, setOpen] = useState(null)
   const [error, setError] = useState('')
 
@@ -56,6 +58,14 @@ export function BackupList({ backups, online, onChange }) {
                 <BackupStatus status={b.status} />
                 <span title={new Date(b.created_at).toLocaleString()}>{timeAgo(b.created_at)}</span>
               </button>
+              {withNames && (
+                <span className="text-sm">
+                  <span className="font-mono">{b.label}</span>
+                  {(b.kind === 'site' ? b.site_id : b.database_id) === null && (
+                    <span className="ml-1.5 text-xs text-slate-500">({b.kind} deleted)</span>
+                  )}
+                </span>
+              )}
               {b.status === 'ready' && <span className="text-sm text-slate-500">{formatBytes(b.size)}</span>}
               <span className="text-sm text-slate-500">
                 {b.kind === 'site'
@@ -229,5 +239,28 @@ export function DatabaseBackups({ database, online }) {
       )}
       <BackupList backups={data?.backups} online={online} onChange={refresh} />
     </div>
+  )
+}
+
+// ServerBackupsCard lists every backup on a server, including those of sites
+// and databases that have since been deleted.
+export function ServerBackupsCard({ serverId, online }) {
+  const { data, error, refresh } = usePolling(() => api.serverBackups(serverId), 5000, serverId)
+  return (
+    <Card>
+      <div className="border-b border-slate-100 px-5 py-3">
+        <h2 className="font-medium">Backups on this server</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Every site and database backup in <code className="font-mono">/var/backups/keel</code>, including those of sites and databases that have
+          been deleted since. Make new ones from a site's Backups tab or the Databases tab.
+        </p>
+      </div>
+      {error && (
+        <div className="px-5 pt-3">
+          <ErrorNote>{error.message}</ErrorNote>
+        </div>
+      )}
+      <BackupList backups={data?.backups} online={online} onChange={refresh} withNames />
+    </Card>
   )
 }

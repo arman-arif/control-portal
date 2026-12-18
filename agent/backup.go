@@ -288,7 +288,8 @@ func archiveSite(ctx context.Context, out io.Writer, s protocol.Site, path strin
 	if err != nil {
 		return protocol.BackupFile{}, err
 	}
-	cmd.Stdout, cmd.Stderr = w, out
+	stderr := &firstLine{w: out, prefix: "tar: "}
+	cmd.Stdout, cmd.Stderr = w, stderr
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
 	var exit *exec.ExitError
@@ -300,9 +301,40 @@ func archiveSite(ctx context.Context, out io.Writer, s protocol.Site, path strin
 	}
 	f, ferr := w.finish()
 	if err != nil {
-		return f, fmt.Errorf("tar: %w", err)
+		// A file the site user can't read fails the whole backup: a backup
+		// that silently lacks files would be worse.
+		return f, stderr.wrap(err)
 	}
 	return f, ferr
+}
+
+// firstLine passes output on and keeps the first line that starts with
+// prefix, so an error can say what went wrong instead of an exit status.
+type firstLine struct {
+	w      io.Writer
+	prefix string
+	buf    []byte
+	line   string
+}
+
+func (l *firstLine) Write(p []byte) (int, error) {
+	if l.line == "" && len(l.buf) < 4096 {
+		l.buf = append(l.buf, p...)
+		for _, line := range strings.Split(string(l.buf), "\n") {
+			if strings.HasPrefix(line, l.prefix) && !strings.Contains(line, "Exiting with failure status") {
+				l.line = strings.TrimSpace(line)
+				break
+			}
+		}
+	}
+	return l.w.Write(p)
+}
+
+func (l *firstLine) wrap(err error) error {
+	if l.line != "" {
+		return fmt.Errorf("%s (%w)", l.line, err)
+	}
+	return fmt.Errorf("%s%w", l.prefix, err)
 }
 
 func dumpDatabase(ctx context.Context, out io.Writer, name, path string) (protocol.BackupFile, error) {
@@ -312,15 +344,18 @@ func dumpDatabase(ctx context.Context, out io.Writer, name, path string) (protoc
 	}
 	gz := gzip.NewWriter(w)
 	cmd := databaseDumpCommand(ctx, name)
-	cmd.Stdout, cmd.Stderr = gz, out
+	stderr := &firstLine{w: out, prefix: "mysqldump: "}
+	cmd.Stdout, cmd.Stderr = gz, stderr
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
-	if cerr := gz.Close(); err == nil {
+	if err != nil {
+		err = stderr.wrap(err)
+	} else if cerr := gz.Close(); cerr != nil {
 		err = cerr
 	}
 	f, ferr := w.finish()
 	if err != nil {
-		return f, fmt.Errorf("mysqldump: %w", err)
+		return f, err
 	}
 	return f, ferr
 }

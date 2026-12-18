@@ -31,6 +31,10 @@ CREATE TABLE backups (
 );
 CREATE INDEX backups_site_id_idx ON backups(site_id, id DESC);
 CREATE INDEX backups_database_id_idx ON backups(database_id, id DESC);
+CREATE INDEX backups_server_id_idx ON backups(server_id, id DESC);
+-- At most one backup of a site or database is being made at a time.
+CREATE UNIQUE INDEX backups_one_running_site_idx ON backups(site_id) WHERE status = 'running' AND site_id IS NOT NULL;
+CREATE UNIQUE INDEX backups_one_running_database_idx ON backups(database_id) WHERE status = 'running' AND database_id IS NOT NULL;
 
 -- Backup jobs point at their backup, not at the site or database, so a
 -- failed backup never marks the site or database as failed.

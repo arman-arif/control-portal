@@ -69,7 +69,7 @@ function DatabaseList({ serverId, online, data, onChange, onPassword }) {
   }
 
   const remove = async (db) => {
-    if (!confirm(`Drop database ${db.name}? Everything in it is deleted for good.`)) return
+    if (!confirm(`Drop database ${db.name}? Everything in it is deleted for good. Its backups are kept; find them on the server's Backups tab.`)) return
     try {
       await api.deleteDatabase(db.id)
       onChange()

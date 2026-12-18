@@ -143,13 +143,6 @@ func (a *API) handleCreateDatabaseBackup(w http.ResponseWriter, r *http.Request)
 // startBackup records a backup, queues its job and answers with both.
 func (a *API) startBackup(w http.ResponseWriter, r *http.Request, nb store.NewBackup, site *protocol.Site) {
 	ctx, userID := r.Context(), userFrom(r).ID
-	if pending, err := a.store.HasPendingBackup(ctx, nb.SiteID, nb.DatabaseID); err != nil {
-		internalError(w, err)
-		return
-	} else if pending {
-		writeError(w, http.StatusConflict, "a backup of this "+nb.Kind+" is already being made")
-		return
-	}
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
 	nb.Location = protocol.BackupLocation(nb.ServerID, nb.Kind, nb.Label, time.Now(), hex.EncodeToString(suffix))
@@ -159,12 +152,39 @@ func (a *API) startBackup(w http.ResponseWriter, r *http.Request, nb store.NewBa
 		return
 	}
 	backup, job, err := a.store.CreateBackupJob(ctx, userID, nb, protocol.ActionBackupCreate, mustJSON(params))
-	if err != nil {
+	if errors.Is(err, store.ErrBackupPending) {
+		writeError(w, http.StatusConflict, "a backup of this "+nb.Kind+" is already being made")
+		return
+	} else if err != nil {
 		internalError(w, err)
 		return
 	}
 	a.jobs.Dispatch(ctx, nb.ServerID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"backup": backup, "job": job})
+}
+
+// handleListServerBackups lists a server's backups, those of deleted sites
+// and databases included, which have no other page.
+func (a *API) handleListServerBackups(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	}
+	ctx, userID := r.Context(), userFrom(r).ID
+	if _, err := a.store.GetServer(ctx, userID, id); isNotFound(err) {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	backups, err := a.store.ListServerBackups(ctx, userID, id, 500)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backups": backups})
 }
 
 func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {

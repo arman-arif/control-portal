@@ -18,6 +18,10 @@ const (
 	BackupDeleting = "deleting"
 )
 
+// ErrBackupPending means a backup of the same site or database is still
+// being made.
+var ErrBackupPending = errors.New("a backup is already being made")
+
 type Backup struct {
 	ID         int64           `json:"id"`
 	ServerID   int64           `json:"server_id"`
@@ -91,6 +95,10 @@ func (s *Store) CreateBackupJob(ctx context.Context, userID int64, nb NewBackup,
 	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups(user_id, server_id, kind, site_id, database_id, label, databases, location)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+backupCols,
 		userID, nb.ServerID, nb.Kind, nb.SiteID, nb.DatabaseID, nb.Label, nb.Databases, nb.Location))
+	switch uniqueViolation(err) {
+	case "backups_one_running_site_idx", "backups_one_running_database_idx":
+		return Backup{}, Job{}, ErrBackupPending
+	}
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
@@ -118,12 +126,10 @@ func (s *Store) GetBackup(ctx context.Context, userID, id int64) (Backup, error)
 	return scanBackup(s.db.QueryRow(ctx, `SELECT `+backupCols+` FROM backups WHERE id=$1 AND user_id=$2`, id, userID))
 }
 
-// HasPendingBackup reports whether a site or database already has a backup
-// being made, so another isn't queued behind it.
-func (s *Store) HasPendingBackup(ctx context.Context, siteID, databaseID *int64) (bool, error) {
-	var n int
-	err := s.db.QueryRow(ctx, `SELECT count(*) FROM backups WHERE status='running' AND (site_id=$1 OR database_id=$2)`, siteID, databaseID).Scan(&n)
-	return n > 0, err
+// ListServerBackups lists every backup on a server, including those of sites
+// and databases that have since been deleted.
+func (s *Store) ListServerBackups(ctx context.Context, userID, serverID int64, limit int) ([]Backup, error) {
+	return s.queryBackups(ctx, `SELECT `+backupCols+` FROM backups WHERE user_id=$1 AND server_id=$2 ORDER BY id DESC LIMIT $3`, userID, serverID, limit)
 }
 
 // BackupMade records the outcome of a backup's job. size and manifest come

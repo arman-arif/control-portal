@@ -135,7 +135,7 @@ func TestFailedBackupLeavesNothing(t *testing.T) {
 	loc := protocol.BackupLocation(3, protocol.BackupKindSite, site.Domain, time.Now(), "00c0ffee")
 	var logs logCapture
 	_, res := makeBackup(context.Background(), logs.send, "j1", protocol.Backup{Location: loc, Site: &site, Databases: []string{"shop", "broken"}})
-	if res.OK || !strings.Contains(res.Error, "mysqldump") || !strings.Contains(logs.text.String(), "Unknown database") {
+	if res.OK || !strings.Contains(res.Error, "mysqldump: Got error: 1049: Unknown database (exit status 2)") || !strings.Contains(logs.text.String(), "Unknown database") {
 		t.Fatalf("res = %+v, log %q", res, logs.text.String())
 	}
 	if _, err := os.Stat(root + backupRoot + "/" + loc); !os.IsNotExist(err) {
@@ -221,5 +221,29 @@ func TestFormatBytes(t *testing.T) {
 		if got := formatBytes(n); got != want {
 			t.Errorf("%d: %q", n, got)
 		}
+	}
+}
+
+// A file the site user can't read fails the backup, and the error says which
+// one: a "ready" backup that silently lacks files would be worse.
+func TestUnreadableFileFailsBackup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root, site := fakeBackupSystem(t)
+	secret := root + site.Dir() + "/rootonly.txt"
+	write(t, secret, "x")
+	if err := os.Chmod(secret, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(secret, 0o600) })
+	loc := protocol.BackupLocation(3, protocol.BackupKindSite, site.Domain, time.Now(), "00c0ffee")
+	var logs logCapture
+	_, res := makeBackup(context.Background(), logs.send, "j1", protocol.Backup{Location: loc, Site: &site})
+	if res.OK || !strings.Contains(res.Error, "rootonly.txt: Cannot open: Permission denied") || !strings.Contains(res.Error, "exit status 2") {
+		t.Fatalf("res = %+v", res)
+	}
+	if _, err := os.Stat(root + backupRoot + "/" + loc); !os.IsNotExist(err) {
+		t.Fatal("partial backup left behind")
 	}
 }

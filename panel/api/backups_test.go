@@ -167,7 +167,31 @@ func TestBackups(t *testing.T) {
 		t.Fatalf("deleted backup = %d", code)
 	}
 
+	// A site's backups outlive it: the server lists them, so they can still be
+	// seen and deleted.
+	c.do("POST", siteBackups, nil, nil)
+	envID, _ = agent.readJob(t)
+	agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{OK: true, Result: result})
+	eventually(t, func() bool {
+		c.do("GET", siteBackups, nil, &view)
+		return len(view.Backups) == 1 && view.Backups[0].Status == store.BackupReady
+	})
+	c.do("DELETE", fmt.Sprintf("/api/sites/%d", site.Site.ID), map[string]any{}, nil)
+	ok()
+	serverBackups := fmt.Sprintf("/api/servers/%d/backups", sid)
+	eventually(t, func() bool {
+		c.do("GET", serverBackups, nil, &list)
+		return len(list.Backups) == 3 && list.Backups[0].SiteID == nil
+	})
+	if b := list.Backups[0]; b.Label != "example.com" || b.Kind != protocol.BackupKindSite || b.Status != store.BackupReady {
+		t.Fatalf("orphaned backup = %+v", b)
+	}
+	if code := c.do("GET", "/api/servers/999/backups", nil, nil); code != 404 {
+		t.Fatalf("unknown server = %d", code)
+	}
+
 	// A failed delete leaves the backup listed, with the reason.
+	c.do("GET", dbBackups, nil, &list)
 	failedID := list.Backups[1].ID
 	c.do("DELETE", fmt.Sprintf("/api/backups/%d", failedID), nil, nil)
 	envID, _ = agent.readJob(t)

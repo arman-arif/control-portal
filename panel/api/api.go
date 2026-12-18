@@ -128,6 +128,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/sites/{id}/backup-databases", a.requireUser(a.handleSetSiteBackupDatabases))
 	mux.Handle("GET /api/databases/{id}/backups", a.requireUser(a.handleListDatabaseBackups))
 	mux.Handle("POST /api/databases/{id}/backups", a.requireUser(a.handleCreateDatabaseBackup))
+	mux.Handle("GET /api/servers/{id}/backups", a.requireUser(a.handleListServerBackups))
 	mux.Handle("DELETE /api/backups/{id}", a.requireUser(a.handleDeleteBackup))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))

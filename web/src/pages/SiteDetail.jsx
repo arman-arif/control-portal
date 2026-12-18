@@ -299,7 +299,7 @@ function DeleteCard({ site, onDeleted }) {
         <h2 className="font-medium text-red-700">Delete site</h2>
         <p className="text-sm text-slate-600">
           Removes the site's Nginx config and PHP-FPM pool, so the server stops serving it. The files in {site.dir} stay unless you choose
-          otherwise.
+          otherwise. Backups of the site are kept; find them on the server's Backups tab.
         </p>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} />

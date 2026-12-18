@@ -61,6 +61,7 @@ export const api = {
   resetDBUserPassword: (id) => request('POST', `/api/database-users/${id}/password`),
   deleteDBUser: (id) => request('DELETE', `/api/database-users/${id}`),
 
+  serverBackups: (serverId) => request('GET', `/api/servers/${serverId}/backups`),
   siteBackups: (siteId) => request('GET', `/api/sites/${siteId}/backups`),
   setSiteBackupDatabases: (siteId, databaseIds) => request('PUT', `/api/sites/${siteId}/backup-databases`, { database_ids: databaseIds }),
   createSiteBackup: (siteId) => request('POST', `/api/sites/${siteId}/backups`),
