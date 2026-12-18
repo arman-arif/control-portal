@@ -74,6 +74,11 @@ func (a *API) handleWriteEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	content := strings.ReplaceAll(in.Content, "\r\n", "\n")
+	// End with a newline, as editors do, so a later echo KEY=value >> .env
+	// starts a line of its own instead of joining the last one.
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
 	if len(content) > protocol.MaxEnvFile || !utf8.ValidString(content) {
 		writeError(w, http.StatusBadRequest, "the .env file must be UTF-8 text of at most 256 KB")
 		return

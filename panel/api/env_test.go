@@ -64,6 +64,15 @@ func TestEnvEditor(t *testing.T) {
 	if p := <-got; p.Content != "APP_ENV=production\n"+secretValue+"\n" {
 		t.Fatalf("write params %q", p.Content)
 	}
+	for in, want := range map[string]string{"A=1": "A=1\n", "": ""} {
+		got = answer(protocol.ActionSiteEnvWrite, func(protocol.EnvParams) protocol.JobResult { return protocol.JobResult{OK: true} })
+		if code := c.do("PUT", env, map[string]string{"content": in}, nil); code != 204 {
+			t.Fatalf("write %q = %d", in, code)
+		}
+		if p := <-got; p.Content != want {
+			t.Fatalf("write %q sent %q, want %q", in, p.Content, want)
+		}
+	}
 	if code := c.do("PUT", env, map[string]string{"content": strings.Repeat("x", protocol.MaxEnvFile+1)}, nil); code != 400 {
 		t.Fatalf("oversized write = %d", code)
 	}
