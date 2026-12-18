@@ -100,6 +100,16 @@ curl -fsSL https://panel.example.com/install.sh | sudo bash -s -- <token>
 
 The token works once and expires after an hour. The agent connects out to the panel over a WebSocket, so the server does not need any extra inbound port.
 
+To update a server's agent after you update the panel, fetch the new one from your panel and restart it (use `arm64` on ARM servers):
+
+```sh
+curl -fsSL https://panel.example.com/downloads/keel-agent-linux-amd64 -o /tmp/keel-agent
+sudo install -m 0755 /tmp/keel-agent /usr/local/bin/keel-agent
+sudo systemctl restart keel-agent
+```
+
+Servers linked before December 2026 need this once: they used the ondrej/php PPA, which is deprecated and now makes `apt-get update` fail. The new agent moves PHP to packages.sury.org at the next stack install or **Refresh package lists**.
+
 ## Pinning the panel's certificate
 
 With a pin, an agent connects only to a panel presenting that certificate, on top of the usual check against trusted CAs. This protects agents if a CA ever issues a certificate for your panel's domain to someone else. It only applies when `KEEL_PUBLIC_URL` is `https://`. The panel doesn't terminate TLS itself, so you tell it the fingerprint of the certificate your reverse proxy serves:
