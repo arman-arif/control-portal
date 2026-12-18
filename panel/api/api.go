@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/arman-arif/control-portal/panel/github"
 	"github.com/arman-arif/control-portal/panel/hub"
@@ -48,6 +49,9 @@ type API struct {
 	jobs   *jobs.Runner
 	logins *rateLimiter
 	github *github.Client
+	// started is when the panel started: agents get time to reconnect
+	// before they are reported offline.
+	started time.Time
 }
 
 func New(cfg Config, st *store.Store, h *hub.Hub) *API {
@@ -68,7 +72,7 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	}
 	gh := github.New()
 	gh.API = cfg.GitHubAPI
-	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh}
+	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh, started: time.Now()}
 	a.jobs.OnFinish = func(ctx context.Context, job store.Job) {
 		a.jobFinished(ctx, job)
 		a.databaseJobFinished(ctx, job)
