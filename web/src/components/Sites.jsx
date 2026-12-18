@@ -28,7 +28,7 @@ export function SiteStatus({ status }) {
 export const parseNames = (text) => [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))]
 
 export function SitesCard({ serverId, online, inventory }) {
-  const { data: sites, error, refresh } = usePolling(() => api.sites(serverId), 3000)
+  const { data: sites, error, refresh } = usePolling(() => api.sites(serverId), 3000, serverId)
   const [adding, setAdding] = useState(false)
 
   return (

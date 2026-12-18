@@ -8,7 +8,7 @@ import { SiteStatus as Status } from './Sites.jsx'
 const NAME_HINT = 'Lower-case letters, digits and underscores, starting with a letter.'
 
 export function DatabasesCard({ serverId, online, inventory }) {
-  const { data, error, refresh } = usePolling(() => api.databases(serverId), 3000)
+  const { data, error, refresh } = usePolling(() => api.databases(serverId), 3000, serverId)
   const [shown, setShown] = useState(null) // {user, password} to show once after creating or resetting
 
   const engine = inventory?.mysql ? `MySQL ${inventory.mysql}` : inventory?.mariadb ? `MariaDB ${inventory.mariadb}` : null

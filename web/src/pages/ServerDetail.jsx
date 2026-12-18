@@ -13,8 +13,8 @@ import { formatBytes, formatUptime, percent, timeAgo } from '../format.js'
 export default function ServerDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { data: server, error } = usePolling(() => api.server(id), 5000)
-  const { data: stats, refresh: refreshStats } = usePolling(() => api.stats(id), 5000)
+  const { data: server, error } = usePolling(() => api.server(id), 5000, id)
+  const { data: stats, refresh: refreshStats } = usePolling(() => api.stats(id), 5000, id)
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = tabs.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 

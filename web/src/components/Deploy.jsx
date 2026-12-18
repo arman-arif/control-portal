@@ -9,7 +9,7 @@ import { timeAgo } from '../format.js'
 const repoLink = (url) => url.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '')
 
 export function DeploymentsTab({ site, online, onChange }) {
-  const { data: deployments, refresh } = usePolling(() => api.deployments(site.id), 2000)
+  const { data: deployments, refresh } = usePolling(() => api.deployments(site.id), 2000, site.id)
   const [open, setOpen] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

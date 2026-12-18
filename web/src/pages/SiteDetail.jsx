@@ -13,9 +13,9 @@ import { timeAgo } from '../format.js'
 export default function SiteDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { data: site, error, refresh } = usePolling(() => api.site(id), 2000)
-  const { data: server } = usePolling(() => (site ? api.server(site.server_id) : Promise.resolve(null)), 5000)
-  const { data: stats } = usePolling(() => (site ? api.stats(site.server_id) : Promise.resolve(null)), 5000)
+  const { data: site, error, refresh } = usePolling(() => api.site(id), 2000, id)
+  const { data: server } = usePolling(() => (site ? api.server(site.server_id) : Promise.resolve(null)), 5000, site?.server_id)
+  const { data: stats } = usePolling(() => (site ? api.stats(site.server_id) : Promise.resolve(null)), 5000, site?.server_id)
   const [openJob, setOpenJob] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = ['deployments', 'environment'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
