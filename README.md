@@ -2,7 +2,7 @@
 
 Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cloudways-style managed hosting and aaPanel-style server tools in one place. See [docs/SPEC.md](docs/SPEC.md) for the full blueprint.
 
-## What works today (v1, and milestone 4 under way)
+## What works today (v1, and the hosting part of milestone 4)
 
 - Create the owner account and log in
 - Add a server and get a one-line install command
@@ -20,11 +20,11 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - GitHub App (optional): create one for your account or organization from Settings, then let sites deploy private repositories through it with short-lived tokens and a single webhook
 - Environment: edit a site's `.env` file from its page; it is read from and saved straight to the server, and Keel keeps no copy
 - Backups: back up a site (its folder, `.env` included, and the databases you choose for it) or a single database on demand. Backups are kept on the server in `/var/backups/keel`, readable only by root, so they share the site's disk (a backup only starts if there is room for it), or in S3-compatible storage (Amazon S3, R2, B2, Wasabi, MinIO…) added on the Settings page with a test button; its secret key is stored encrypted and only sent to a server with a backup job, and Keel doesn't encrypt backups, so keep the bucket private and use HTTPS (with plain HTTP, `.env` files and dumps cross the network unencrypted). Backups in storage outlive their server: after a server is removed they stay listed under the storage on the Settings page and can be deleted there. Restores go onto the server a backup came from. A file in the site folder that the site user can't read fails the backup, with the file named in the error. Backups of deleted sites and databases stay listed on the server's Backups tab until you delete them
+- Restore: put a backup back from its row, choosing the site's files (optionally keeping the current `.env`) and each database, after typing the site's domain or the database's name. Files newer than the backup are removed and each database is emptied and reloaded. The backup's checksums are checked first, so a damaged backup changes nothing; the site folder is only swapped once the files have unpacked; and a copy of each database is kept until it has loaded, so a failed load puts it back. A restore needs room for a second copy of the site and of each database. Files of a deleted site go back once a site with that domain exists again on the server
+- Scheduled backups: back up a site or a database daily or weekly at a chosen hour, on the server or in backup storage, keeping the newest few; older scheduled backups are deleted after each new one, while backups made with Back up now are never deleted. A server that is offline at the time is skipped until the next slot, and a panel that was down makes one catch-up backup, not one per missed slot
 - Staging: make a staging copy of a site on the same server (default `staging.<domain>`) from a fresh backup, with a copy of each of its backup databases (`<name>_stg`) and a database user of its own; only `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD` in the copy's `.env` are changed. Push staging to live by choosing its files and/or each database; live's `.env` is always kept, and live is backed up first (the push doesn't happen if that backup fails), so a push can be undone with Restore
 - Email: set the SMTP server Keel sends alerts through on the Settings page (STARTTLS, TLS or, without a password, no encryption), with a test email; the password is stored encrypted
 - Alerts by email, each one switchable under Settings, Email: a server offline for more than 5 minutes, a disk more than 90% full, a load above twice the CPUs over 15 minutes, and a site certificate expiring within 14 days (Certbot renews at 30, so it means renewal is failing). One email when a problem starts and one when it's resolved (disk below 85%, load below 1.5 × CPUs), remembered across panel restarts; after a restart, agents get 5 minutes to reconnect before anyone is told they're offline
-- Scheduled backups: back up a site or a database daily or weekly at a chosen hour, on the server or in backup storage, keeping the newest few; older scheduled backups are deleted after each new one, while backups made with Back up now are never deleted. A server that is offline at the time is skipped until the next slot, and a panel that was down makes one catch-up backup, not one per missed slot
-- Restore: put a backup back from its row, choosing the site's files (optionally keeping the current `.env`) and each database, after typing the site's domain or the database's name. Files newer than the backup are removed and each database is emptied and reloaded. The backup's checksums are checked first, so a damaged backup changes nothing; the site folder is only swapped once the files have unpacked; and a copy of each database is kept until it has loaded, so a failed load puts it back. A restore needs room for a second copy of the site and of each database. Files of a deleted site go back once a site with that domain exists again on the server
 
 ## Layout
 
@@ -114,7 +114,7 @@ sudo install -m 0755 /tmp/keel-agent /usr/local/bin/keel-agent
 sudo systemctl restart keel-agent
 ```
 
-Servers linked before December 2026 need this once: they used the ondrej/php PPA, which is deprecated and now makes `apt-get update` fail. The new agent moves PHP to packages.sury.org at the next stack install or **Refresh package lists**.
+Servers linked before December 2026 need this once: they used the ondrej/php PPA, which is deprecated and now makes `apt-get update` fail. The new agent moves PHP to packages.sury.org at the next stack install or **Refresh package lists**. Backups, restore and staging also need an agent from this update: an older one refuses those jobs, and the job says so. Alerts and scheduling run in the panel and work with any agent.
 
 ## Pinning the panel's certificate
 
