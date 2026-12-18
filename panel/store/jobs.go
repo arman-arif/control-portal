@@ -64,10 +64,11 @@ func (s *Store) CreateJob(ctx context.Context, userID, serverID int64, ref JobRe
 }
 
 // ClaimNextJob marks the oldest queued job of a server as running and returns
-// it, or ErrNotFound when nothing is queued.
+// it, or ErrNotFound when nothing is queued. The row lock means two claims at
+// once never get the same job, even from two panel processes.
 func (s *Store) ClaimNextJob(ctx context.Context, serverID int64) (Job, error) {
 	return scanJob(s.db.QueryRow(ctx, `UPDATE jobs SET status='running', started_at=now()
-		WHERE id = (SELECT id FROM jobs WHERE server_id=$1 AND status='queued' ORDER BY id LIMIT 1)
+		WHERE id = (SELECT id FROM jobs WHERE server_id=$1 AND status='queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+jobCols, serverID))
 }
 
