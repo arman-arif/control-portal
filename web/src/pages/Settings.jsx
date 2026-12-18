@@ -4,11 +4,13 @@ import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from '../components/ui.jsx'
 import { StorageCard } from '../components/Storage.jsx'
+import { EmailCard } from '../components/Email.jsx'
 
 export default function Settings() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+      <EmailCard />
       <StorageCard />
       <GitHubAppCard />
     </div>
