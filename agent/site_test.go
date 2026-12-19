@@ -265,6 +265,52 @@ func TestAppSite(t *testing.T) {
 	}
 }
 
+func TestPythonSite(t *testing.T) {
+	f := newFakeSystem(t)
+	old := runAsUser
+	t.Cleanup(func() { runAsUser = old })
+	var ran []string
+	runAsUser = func(ctx context.Context, out io.Writer, s protocol.Site, dir string, env []string, name string, args ...string) (string, error) {
+		ran = append(ran, s.SystemUser+" in "+dir+": "+strings.Join(append([]string{name}, args...), " "))
+		return "", os.MkdirAll(f.root+s.VenvDir()+"/bin", 0o755)
+	}
+	s := protocol.Site{Domain: "api.example.com", SystemUser: "k_api_example_com", Type: protocol.SitePython, Port: 20003}
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); res.OK || !strings.Contains(res.Error, "Python is not installed") {
+		t.Fatalf("without Python: %+v", res)
+	}
+	inv := protocol.Inventory{Nginx: "1.24.0", Python: "3.12.3"}
+	if res := f.run(siteApplySteps(s, inv)); !res.OK {
+		t.Fatalf("apply: %+v", res)
+	}
+	want := "k_api_example_com in /home/k_api_example_com: /usr/bin/python3 -m venv /home/k_api_example_com/venv"
+	if len(ran) != 1 || ran[0] != want {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+	if vhost := f.read("/etc/nginx/sites-available/keel-api.example.com.conf"); !strings.Contains(vhost, "proxy_pass http://127.0.0.1:20003;") {
+		t.Fatalf("vhost:\n%s", vhost)
+	}
+	// An environment that is there is kept, with what was installed in it.
+	if err := os.WriteFile(f.root+"/home/k_api_example_com/venv/bin/python", nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.run(siteApplySteps(s, inv)); !res.OK || len(ran) != 1 {
+		t.Fatalf("again: %+v, ran %q", res, ran)
+	}
+
+	env := strings.Join(userEnv(s), "\n")
+	for _, want := range []string{"PATH=/home/k_api_example_com/venv/bin:/usr/local/sbin", "KEEL_VENV=/home/k_api_example_com/venv", "PYTHONUNBUFFERED=1", "KEEL_PORT=20003"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env misses %q:\n%s", want, env)
+		}
+	}
+	if inv := parseInventory("python3-venv\tii \t3.12.3-0ubuntu2\nnginx\tii \t1.24.0-2ubuntu7\n"); inv.Python != "3.12" {
+		t.Fatalf("inventory = %+v", inv)
+	}
+	if steps := stackRecipe(protocol.StackInstall{Component: protocol.ComponentPython}); len(steps) == 0 {
+		t.Fatal("no recipe for Python")
+	}
+}
+
 func TestSiteCommandEnv(t *testing.T) {
 	php := strings.Join(userEnv(testSite()), "\n")
 	if !strings.Contains(php, "PATH=/usr/local/lib/keel/php8.3:/usr/local/sbin") || !strings.Contains(php, "KEEL_PHP=/usr/bin/php8.3") || strings.Contains(php, "KEEL_PORT") {

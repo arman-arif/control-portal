@@ -119,6 +119,15 @@ func TestAppProcessRules(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	if py := DefaultDeployScript(SitePython); !strings.Contains(py, "pip install") || !strings.Contains(py, `-m venv "$KEEL_VENV"`) {
+		t.Fatalf("the Python deploy script is %q", py)
+	}
+	if err := (StackInstall{Component: ComponentPython}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (StackInstall{Component: ComponentPython, Version: "3.12"}).Validate(); err == nil {
+		t.Fatal("Python took a version")
+	}
 	if !strings.Contains(DefaultDeployScript(SiteNode), "npm ci") {
 		t.Fatal("the Node.js deploy script doesn't install packages")
 	}

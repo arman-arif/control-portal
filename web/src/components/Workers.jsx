@@ -22,7 +22,11 @@ const appPresets = {
     { label: 'Nuxt', command: 'node .output/server/index.mjs' },
     { label: 'npm start', command: 'npm start' },
   ],
-  python: [],
+  python: [
+    { label: 'Django', command: 'gunicorn --bind 127.0.0.1:$PORT --workers 2 myproject.wsgi' },
+    { label: 'Flask', command: 'gunicorn --bind 127.0.0.1:$PORT --workers 2 app:app' },
+    { label: 'FastAPI', command: 'uvicorn main:app --host 127.0.0.1 --port $PORT' },
+  ],
 }
 const isAppSite = (site) => site.type === 'node' || site.type === 'python'
 
@@ -94,7 +98,7 @@ function WorkerForm({ initial, isNew, app, site, onSave, onCancel }) {
       <Field
         label={app ? 'Start command' : 'Command'}
         required
-        placeholder={app ? 'npm start' : 'php artisan queue:work'}
+        placeholder={app ? (site.type === 'python' ? 'gunicorn --bind 127.0.0.1:$PORT app:app' : 'npm start') : 'php artisan queue:work'}
         value={form.command}
         onChange={set('command')}
       />
@@ -115,6 +119,8 @@ function WorkerForm({ initial, isNew, app, site, onSave, onCancel }) {
           <>
             The command runs as the site's user in the site's folder and is started again whenever it exits. It must listen on 127.0.0.1
             at the port in <code className="font-mono">$PORT</code> ({site.port}). Saving restarts it, and so does every deploy.
+            {site.type === 'python' &&
+              " It runs in the site's own Python environment, so gunicorn or uvicorn must be in requirements.txt; change the module name to yours."}
           </>
         ) : (
           "The command runs as the site's user, as typed in a shell, and is started again whenever it exits. Saving restarts it."

@@ -263,6 +263,9 @@ func siteApplySteps(s protocol.Site, inv protocol.Inventory) []step {
 			step{title: "remove pools for other PHP versions", fn: func(ctx context.Context, out io.Writer) error { return removePools(ctx, out, s.Domain, s.PHPVersion) }},
 		)
 	} else {
+		if s.Kind() == protocol.SitePython {
+			steps = append(steps, step{title: "set up the Python environment " + s.VenvDir(), fn: func(ctx context.Context, out io.Writer) error { return ensureVenv(ctx, out, s) }})
+		}
 		steps = append(steps, step{title: "configure Nginx", fn: func(ctx context.Context, out io.Writer) error { return applyVhost(ctx, out, s) }})
 	}
 	if s.SSL {
@@ -297,6 +300,9 @@ func checkSiteStack(s protocol.Site, inv protocol.Inventory) error {
 	if s.Kind() == protocol.SiteNode && inv.NodeJS == "" {
 		return errors.New("Node.js is not installed; install it from the server's Stack tab")
 	}
+	if s.Kind() == protocol.SitePython && inv.Python == "" {
+		return errors.New("Python is not installed; install it from the server's Stack tab")
+	}
 	if s.Kind() == protocol.SitePHP && !slices.Contains(inv.PHP, s.PHPVersion) {
 		return fmt.Errorf("PHP %s is not installed; install it from the server's Stack tab", s.PHPVersion)
 	}
@@ -327,6 +333,20 @@ func ensureSiteUser(ctx context.Context, out io.Writer, s protocol.Site) error {
 	if err := runCommand(ctx, out, "usermod", "--append", "--groups", s.SystemUser, "www-data"); err != nil {
 		return fmt.Errorf("adding www-data to group %s: %w", s.SystemUser, err)
 	}
+	return nil
+}
+
+// ensureVenv makes the Python site's environment, as the site user, unless
+// it is already there.
+func ensureVenv(ctx context.Context, out io.Writer, s protocol.Site) error {
+	if _, err := os.Lstat(rooted(s.VenvDir() + "/bin/python")); err == nil {
+		fmt.Fprintf(out, "%s already exists\n", s.VenvDir())
+		return nil
+	}
+	if _, err := runAsUser(ctx, out, s, s.HomeDir(), userEnv(s), "/usr/bin/python3", "-m", "venv", s.VenvDir()); err != nil {
+		return fmt.Errorf("creating the Python environment: %w", err)
+	}
+	fmt.Fprintf(out, "created %s\n", s.VenvDir())
 	return nil
 }
 

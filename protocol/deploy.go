@@ -46,13 +46,35 @@ func DefaultDeployScript(siteType string) string {
 	if siteType == "" || siteType == SitePHP {
 		return DefaultDeployScriptV1
 	}
-	if siteType == SiteNode {
+	switch siteType {
+	case SiteNode:
 		return DefaultNodeDeployScript
+	case SitePython:
+		return DefaultPythonDeployScript
 	}
 	return `# Runs as the site user in the site folder, after the new code is checked out.
 # Any failing command stops the deploy. Add your install and build commands here.
 `
 }
+
+// DefaultPythonDeployScript installs requirements.txt into the site's
+// environment, making the environment first if it is missing.
+const DefaultPythonDeployScript = `# Runs as the site user in the site folder, after the new code is checked out.
+# Any failing command stops the deploy. Keel restarts the app afterwards.
+# "python" and "pip" are the site's own environment, $KEEL_VENV.
+
+if [ ! -x "$KEEL_VENV/bin/python" ]; then
+    /usr/bin/python3 -m venv "$KEEL_VENV"
+fi
+
+if [ -f requirements.txt ]; then
+    pip install --no-input -r requirements.txt
+fi
+
+# For Django, uncomment:
+# python manage.py migrate --noinput
+# python manage.py collectstatic --noinput
+`
 
 // DefaultNodeDeployScript installs what package.json asks for and runs its
 // build script, if it has one.

@@ -213,6 +213,10 @@ func (s Site) Names() []string {
 func (s Site) HomeDir() string { return "/home/" + s.SystemUser }
 func (s Site) Dir() string     { return s.HomeDir() + "/" + s.Domain }
 
+// VenvDir is a Python site's own environment: outside the site's folder, so
+// deploys, backups and restores of the code leave it alone.
+func (s Site) VenvDir() string { return s.HomeDir() + "/venv" }
+
 // Root is the directory Nginx serves.
 func (s Site) Root() string {
 	if s.WebDir == "" {

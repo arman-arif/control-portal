@@ -80,13 +80,16 @@ func knownHostsPath(s protocol.Site) string {
 func phpShimDir(version string) string { return "/usr/local/lib/keel/php" + version }
 
 // sitePath is the PATH for commands run as the site user: a PHP site's own
-// PHP version comes first.
+// PHP version, or a Python site's environment, comes first.
 func sitePath(s protocol.Site) string {
 	const path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	if s.PHPVersion == "" {
-		return path
+	switch {
+	case s.Kind() == protocol.SitePython:
+		return s.VenvDir() + "/bin:" + path
+	case s.PHPVersion != "":
+		return phpShimDir(s.PHPVersion) + ":" + path
 	}
-	return phpShimDir(s.PHPVersion) + ":" + path
+	return path
 }
 
 // siteVars tells a site's commands about the site: its PHP, or the port its
@@ -98,6 +101,10 @@ func siteVars(s protocol.Site) []string {
 	}
 	if s.Port != 0 {
 		vars = append(vars, "KEEL_PORT="+strconv.Itoa(s.Port))
+	}
+	if s.Kind() == protocol.SitePython {
+		// Unbuffered, so output reaches the logs as it is written.
+		vars = append(vars, "KEEL_VENV="+s.VenvDir(), "VIRTUAL_ENV="+s.VenvDir(), "PYTHONUNBUFFERED=1")
 	}
 	return vars
 }

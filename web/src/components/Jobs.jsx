@@ -19,6 +19,7 @@ export const componentNames = {
   certbot: 'Certbot',
   composer: 'Composer',
   supervisor: 'Supervisor',
+  python: 'Python',
 }
 
 const siteActionLabels = {
