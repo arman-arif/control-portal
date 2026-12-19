@@ -308,6 +308,8 @@ func runSession(ctx context.Context, cfg config, client *http.Client) error {
 				res = runQueuedJob(ctx, send, id, job)
 			case protocol.IsEnvAction(job.Action):
 				res = runEnvJob(ctx, job)
+			case protocol.IsCronSyncAction(job.Action):
+				res = runCronSync(job)
 			default:
 				res = runServiceJob(ctx, job)
 			}

@@ -320,8 +320,9 @@ func (a *API) handleIssueSSL(w http.ResponseWriter, r *http.Request) {
 
 // jobFinished keeps a site's status in step with its jobs.
 func (a *API) jobFinished(ctx context.Context, job store.Job) {
-	// Deploys have their own history and don't change the site's status.
-	if job.SiteID == nil || job.Action == protocol.ActionSiteDeploy || job.Action == protocol.ActionSiteDeployKey {
+	// Deploys and cron runs have their own history and don't change the
+	// site's status.
+	if job.SiteID == nil || job.Action == protocol.ActionSiteDeploy || job.Action == protocol.ActionSiteDeployKey || job.Action == protocol.ActionCronRun {
 		return
 	}
 	ok := job.Status == store.JobSucceeded

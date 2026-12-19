@@ -47,6 +47,12 @@ export const api = {
   stackInstall: (id, component, version) =>
     request('POST', `/api/servers/${id}/stack/install`, version ? { component, version } : { component }),
   jobs: (id) => request('GET', `/api/servers/${id}/jobs`),
+  setRootTools: (id, enabled, confirm) => request('PUT', `/api/servers/${id}/root-tools`, { enabled, confirm }),
+  cronJobs: (serverId) => request('GET', `/api/servers/${serverId}/cron`),
+  createCronJob: (serverId, job) => request('POST', `/api/servers/${serverId}/cron`, job),
+  updateCronJob: (id, job) => request('PUT', `/api/cron/${id}`, job),
+  deleteCronJob: (id) => request('DELETE', `/api/cron/${id}`),
+  runCronJob: (id) => request('POST', `/api/cron/${id}/run`),
   sites: (serverId) => request('GET', `/api/servers/${serverId}/sites`),
   createSite: (serverId, site) => request('POST', `/api/servers/${serverId}/sites`, site),
   site: (id) => request('GET', `/api/sites/${id}`),
