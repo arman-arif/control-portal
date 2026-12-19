@@ -177,8 +177,14 @@ export const api = {
   createStaging: (siteId, domain) => request('POST', `/api/sites/${siteId}/staging`, { domain }),
   pushStaging: (siteId, body) => request('POST', `/api/sites/${siteId}/push`, body),
   restoreBackup: (id, body) => request('POST', `/api/backups/${id}/restore`, body),
-  setRepository: (id, repoUrl, branch, installationId) =>
-    request('PUT', `/api/sites/${id}/repository`, { repo_url: repoUrl, branch, installation_id: installationId ?? null }),
+  setRepository: (id, repoUrl, branch, installationId, hostKeys) =>
+    request('PUT', `/api/sites/${id}/repository`, {
+      repo_url: repoUrl,
+      branch,
+      installation_id: installationId ?? null,
+      host_keys: hostKeys ?? [],
+    }),
+  scanHostKeys: (id, repoUrl) => request('POST', `/api/sites/${id}/repository/host-keys`, { repo_url: repoUrl }),
   githubApp: () => request('GET', '/api/github-app'),
   githubAppManifest: (organization) => request('POST', '/api/github-app/manifest', { organization }),
   githubAppRepos: () => request('GET', '/api/github-app/repositories'),

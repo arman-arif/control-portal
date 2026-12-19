@@ -38,7 +38,10 @@ type Site struct {
 	SSL        bool     `json:"ssl"`
 	ACMEEmail  string   `json:"acme_email"`
 	RepoURL    string   `json:"repo_url"`
-	Branch     string   `json:"branch"`
+	// RepoHostKeys are the confirmed known_hosts lines of the repository's
+	// host, when it is not one the agent has keys for.
+	RepoHostKeys string `json:"-"`
+	Branch       string `json:"branch"`
 	// DeployScript is nil while the site uses Keel's default script.
 	DeployScript  *string `json:"-"`
 	DeployTimeout int     `json:"deploy_timeout"`
@@ -57,13 +60,13 @@ type Site struct {
 
 const siteCols = `id, server_id, domain, aliases, unix_user, web_dir, php_version, ssl, acme_email, status, error, created_at,
 	repo_url, branch, deploy_script, deploy_timeout, deploy_key, user_id, github_installation_id, staging_of, staging_job_id,
-	type, COALESCE(port, 0)`
+	type, COALESCE(port, 0), repo_host_keys`
 
 func scanSite(row pgx.Row) (Site, error) {
 	var s Site
 	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Aliases, &s.SystemUser, &s.WebDir, &s.PHPVersion, &s.SSL, &s.ACMEEmail, &s.Status, &s.Error, &s.CreatedAt,
 		&s.RepoURL, &s.Branch, &s.DeployScript, &s.DeployTimeout, &s.DeployKey, &s.UserID, &s.GitHubInstallationID, &s.StagingOf, &s.StagingJobID,
-		&s.Type, &s.Port)
+		&s.Type, &s.Port, &s.RepoHostKeys)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -215,9 +218,9 @@ func (s *Store) GetSiteByID(ctx context.Context, id int64) (Site, error) {
 
 // SetSiteRepo saves where a site deploys from. The webhook secret is set only
 // if the site has none yet.
-func (s *Store) SetSiteRepo(ctx context.Context, userID, id int64, repoURL, branch string, sealedSecret []byte) (Site, error) {
-	return scanSite(s.db.QueryRow(ctx, `UPDATE sites SET repo_url=$3, branch=$4, webhook_secret=COALESCE(webhook_secret, $5)
-		WHERE id=$1 AND user_id=$2 RETURNING `+siteCols, id, userID, repoURL, branch, sealedSecret))
+func (s *Store) SetSiteRepo(ctx context.Context, userID, id int64, repoURL, branch, hostKeys string, sealedSecret []byte) (Site, error) {
+	return scanSite(s.db.QueryRow(ctx, `UPDATE sites SET repo_url=$3, branch=$4, repo_host_keys=$6, webhook_secret=COALESCE(webhook_secret, $5)
+		WHERE id=$1 AND user_id=$2 RETURNING `+siteCols, id, userID, repoURL, branch, sealedSecret, hostKeys))
 }
 
 // SetSiteDeployScript saves the deploy script; nil goes back to the default.

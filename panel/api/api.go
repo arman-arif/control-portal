@@ -155,6 +155,7 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("DELETE /api/sites/{id}", a.requireUser(a.handleDeleteSite))
 	mux.Handle("POST /api/sites/{id}/ssl", a.requireUser(a.handleIssueSSL))
 	mux.Handle("PUT /api/sites/{id}/repository", a.requireUser(a.handleSetRepository))
+	mux.Handle("POST /api/sites/{id}/repository/host-keys", a.requireUser(a.handleScanHostKeys))
 	mux.Handle("GET /api/sites/{id}/webhook-secret", a.requireUser(a.handleWebhookSecret))
 	mux.Handle("PUT /api/sites/{id}/deploy-script", a.requireUser(a.handleSetDeployScript))
 	mux.Handle("POST /api/sites/{id}/deploy", a.requireUser(a.handleDeploy))
@@ -163,6 +164,8 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("PUT /api/sites/{id}/env", a.requireUser(a.handleWriteEnv))
 	// Signed with the site's webhook secret instead of a session.
 	mux.HandleFunc("POST /api/hooks/github/{id}", a.handleGitHubWebhook)
+	mux.HandleFunc("POST /api/hooks/gitlab/{id}", a.handleGitLabWebhook)
+	mux.HandleFunc("POST /api/hooks/bitbucket/{id}", a.handleBitbucketWebhook)
 	mux.Handle("GET /api/github-app", a.requireUser(a.handleGetGitHubApp))
 	mux.Handle("DELETE /api/github-app", a.requireUser(a.handleDeleteGitHubApp))
 	mux.Handle("POST /api/github-app/manifest", a.requireUser(a.handleGitHubAppManifest))

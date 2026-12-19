@@ -74,6 +74,7 @@ var routeCaps = map[string]capability{
 	"DELETE /api/sites/{id}":                       capSite,
 	"POST /api/sites/{id}/ssl":                     capSite,
 	"PUT /api/sites/{id}/repository":               capSite,
+	"POST /api/sites/{id}/repository/host-keys":    capSite,
 	"PUT /api/sites/{id}/deploy-script":            capSite,
 	"POST /api/sites/{id}/deploy":                  capSite,
 	"PUT /api/sites/{id}/env":                      capSite,

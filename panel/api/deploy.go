@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,8 +21,20 @@ import (
 
 const maxWebhookBody = 5 << 20
 
-func (a *API) webhookURL(siteID int64) string {
-	return a.cfg.PublicURL + "/api/hooks/github/" + strconv.FormatInt(siteID, 10)
+// repoProvider is whose webhook format a repository's host speaks. Any host
+// Keel doesn't know by name is taken to be a self-hosted GitLab.
+func repoProvider(repoURL string) string {
+	switch protocol.RepoHost(repoURL) {
+	case protocol.HostGitHub:
+		return "github"
+	case protocol.HostBitbucket:
+		return "bitbucket"
+	}
+	return "gitlab"
+}
+
+func (a *API) webhookURL(s store.Site) string {
+	return a.cfg.PublicURL + "/api/hooks/" + repoProvider(s.RepoURL) + "/" + strconv.FormatInt(s.ID, 10)
 }
 
 func deployScript(s store.Site) string {
@@ -32,7 +45,11 @@ func deployScript(s store.Site) string {
 }
 
 func (a *API) deployParams(s store.Site) protocol.Deploy {
-	return protocol.Deploy{Site: a.siteParams(s), RepoURL: s.RepoURL, Branch: s.Branch, Script: deployScript(s), TimeoutMinutes: s.DeployTimeout}
+	d := protocol.Deploy{Site: a.siteParams(s), RepoURL: s.RepoURL, Branch: s.Branch, Script: deployScript(s), TimeoutMinutes: s.DeployTimeout}
+	if protocol.RepoUsesSSH(s.RepoURL) && !protocol.PinnedHost(protocol.RepoHost(s.RepoURL)) {
+		d.KnownHosts = s.RepoHostKeys
+	}
+	return d
 }
 
 // handleSetRepository saves where the site deploys from. For an SSH
@@ -47,6 +64,9 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 		Branch  string `json:"branch"`
 		// InstallationID deploys through the account's GitHub App.
 		InstallationID *int64 `json:"installation_id"`
+		// HostKeys are the known_hosts lines the user confirmed, for an SSH
+		// repository on a host Keel has no keys for.
+		HostKeys []string `json:"host_keys"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -54,6 +74,28 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 	repo, err := protocol.NormalizeRepoURL(in.RepoURL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	host := protocol.RepoHost(repo)
+	hostKeys := ""
+	if protocol.RepoUsesSSH(repo) && !protocol.PinnedHost(host) {
+		switch {
+		case len(in.HostKeys) > 0:
+			keys, err := protocol.ParseHostKeys(host, strings.Join(in.HostKeys, "\n"))
+			if err != nil || len(keys) == 0 {
+				writeError(w, http.StatusBadRequest, "those are not SSH host keys of "+host)
+				return
+			}
+			hostKeys = protocol.KnownHostsText(keys)
+		case site.RepoHostKeys != "" && protocol.RepoHost(site.RepoURL) == host:
+			hostKeys = site.RepoHostKeys // confirmed before, for this host
+		default:
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "confirm the SSH host keys of " + host + " first", "code": "host_keys_needed", "host": host})
+			return
+		}
+	}
+	if in.InstallationID != nil && host != protocol.HostGitHub {
+		writeError(w, http.StatusBadRequest, "the GitHub App only reads repositories on github.com")
 		return
 	}
 	if in.InstallationID != nil {
@@ -76,7 +118,7 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := accountID(r)
-	site, err = a.store.SetSiteRepo(r.Context(), userID, site.ID, repo, branch, a.cfg.Secrets.Seal([]byte(newToken())))
+	site, err = a.store.SetSiteRepo(r.Context(), userID, site.ID, repo, branch, hostKeys, a.cfg.Secrets.Seal([]byte(newToken())))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -93,6 +135,49 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, a.viewSite(site))
+}
+
+// handleScanHostKeys asks the site's server which SSH host keys a
+// repository's host shows it, for the user to compare with what the host's
+// admin publishes before trusting them.
+func (a *API) handleScanHostKeys(w http.ResponseWriter, r *http.Request) {
+	site, ok := a.siteFromPath(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		RepoURL string `json:"repo_url"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	repo, err := protocol.NormalizeRepoURL(in.RepoURL)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	host := protocol.RepoHost(repo)
+	if !protocol.RepoUsesSSH(repo) || protocol.PinnedHost(host) {
+		writeError(w, http.StatusBadRequest, "Keel already has the host keys of "+host)
+		return
+	}
+	res, err := a.runToolJob(r.Context(), site.ServerID, protocol.Job{Action: protocol.ActionHostKeyScan, Params: mustJSON(protocol.HostKeyScan{Host: host})})
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	// Parse again here: only well-formed lines for this host go to the browser and back.
+	var scanned []protocol.HostKey
+	if err := json.Unmarshal(res.Result, &scanned); err != nil {
+		writeError(w, http.StatusBadGateway, "the server sent host keys Keel couldn't read")
+		return
+	}
+	keys, err := protocol.ParseHostKeys(host, protocol.KnownHostsText(scanned))
+	if err != nil || len(keys) == 0 {
+		writeError(w, http.StatusBadGateway, "the server sent host keys Keel couldn't read")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"host": host, "keys": keys})
 }
 
 func (a *API) handleWebhookSecret(w http.ResponseWriter, r *http.Request) {
@@ -212,30 +297,64 @@ func (a *API) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-// handleGitHubWebhook deploys a site when GitHub reports a push to its branch.
-// The request is trusted only if it is signed with the site's webhook secret.
-func (a *API) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
+// hookRequest reads a site webhook: the site's id from the path, the body,
+// and the site's webhook secret, which the caller checks the request against.
+func (a *API) hookRequest(w http.ResponseWriter, r *http.Request) (id int64, body, secret []byte, ok bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "unknown webhook")
-		return
+		return 0, nil, nil, false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
+	body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "payload too large")
-		return
+		return 0, nil, nil, false
 	}
 	sealed, err := a.store.SiteWebhookSecret(r.Context(), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "unknown webhook")
-		return
+		return 0, nil, nil, false
 	} else if err != nil {
+		internalError(w, err)
+		return 0, nil, nil, false
+	}
+	if secret, err = a.cfg.Secrets.Open(sealed); err != nil {
+		internalError(w, err)
+		return 0, nil, nil, false
+	}
+	return id, body, secret, true
+}
+
+// hookPush deploys the site if the push was to its branch. branch is "" when
+// the push was to something else, described by what.
+func (a *API) hookPush(w http.ResponseWriter, r *http.Request, siteID int64, branch, what string, deleted bool, sha, message string) {
+	site, err := a.store.GetSiteByID(r.Context(), siteID)
+	if err != nil {
 		internalError(w, err)
 		return
 	}
-	secret, err := a.cfg.Secrets.Open(sealed)
-	if err != nil {
-		internalError(w, err)
+	if branch != site.Branch {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "push to " + what + ", not " + site.Branch})
+		return
+	}
+	if deleted {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "the branch was deleted"})
+		return
+	}
+	message, _, _ = strings.Cut(message, "\n")
+	d, status, msg := a.startDeploy(r.Context(), site, "push", truncate(sha, 64), truncate(message, 500))
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "deploying", "deployment": d.ID})
+}
+
+// handleGitHubWebhook deploys a site when GitHub reports a push to its branch.
+// The request is trusted only if it is signed with the site's webhook secret.
+func (a *API) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
+	id, body, secret, ok := a.hookRequest(w, r)
+	if !ok {
 		return
 	}
 	if !validSignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
@@ -274,30 +393,117 @@ func (a *API) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad push payload")
 		return
 	}
+	sha, message := push.After, ""
+	if push.HeadCommit != nil {
+		sha, message = push.HeadCommit.ID, push.HeadCommit.Message
+	}
+	branch, _ := strings.CutPrefix(push.Ref, "refs/heads/")
+	if branch == push.Ref {
+		branch = "" // a tag or something else
+	}
+	a.hookPush(w, r, id, branch, push.Ref, push.Deleted, sha, message)
+}
+
+// handleGitLabWebhook deploys a site when GitLab, gitlab.com or self-hosted,
+// reports a push to its branch. GitLab doesn't sign: it sends the secret
+// itself in X-Gitlab-Token, which is compared in constant time.
+func (a *API) handleGitLabWebhook(w http.ResponseWriter, r *http.Request) {
+	id, body, secret, ok := a.hookRequest(w, r)
+	if !ok {
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Gitlab-Token")), secret) != 1 {
+		writeError(w, http.StatusUnauthorized, "bad secret token")
+		return
+	}
+	if event := r.Header.Get("X-Gitlab-Event"); event != "Push Hook" {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "event " + event + " is not a push"})
+		return
+	}
+	var push struct {
+		Ref         string `json:"ref"`
+		After       string `json:"after"`
+		CheckoutSHA string `json:"checkout_sha"`
+		Commits     []struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		} `json:"commits"`
+	}
+	if err := json.Unmarshal(body, &push); err != nil {
+		writeError(w, http.StatusBadRequest, "bad push payload")
+		return
+	}
+	sha, message := push.After, ""
+	if push.CheckoutSHA != "" {
+		sha = push.CheckoutSHA
+	}
+	for _, c := range push.Commits {
+		if c.ID == sha {
+			message = c.Message
+		}
+	}
+	branch, _ := strings.CutPrefix(push.Ref, "refs/heads/")
+	if branch == push.Ref {
+		branch = ""
+	}
+	// GitLab reports a deleted branch as a push to forty zeros.
+	deleted := push.After != "" && strings.Trim(push.After, "0") == ""
+	a.hookPush(w, r, id, branch, push.Ref, deleted, sha, message)
+}
+
+// handleBitbucketWebhook deploys a site when Bitbucket Cloud reports a push
+// to its branch. Bitbucket signs the body with the webhook's secret, in
+// X-Hub-Signature.
+func (a *API) handleBitbucketWebhook(w http.ResponseWriter, r *http.Request) {
+	id, body, secret, ok := a.hookRequest(w, r)
+	if !ok {
+		return
+	}
+	if !validSignature(secret, body, r.Header.Get("X-Hub-Signature")) {
+		writeError(w, http.StatusUnauthorized, "bad signature; set the webhook's secret in Bitbucket")
+		return
+	}
+	if event := r.Header.Get("X-Event-Key"); event != "repo:push" {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "event " + event + " is not a push"})
+		return
+	}
+	type ref struct {
+		Type   string `json:"type"`
+		Name   string `json:"name"`
+		Target struct {
+			Hash    string `json:"hash"`
+			Message string `json:"message"`
+		} `json:"target"`
+	}
+	var push struct {
+		Push struct {
+			Changes []struct {
+				New *ref `json:"new"`
+				Old *ref `json:"old"`
+			} `json:"changes"`
+		} `json:"push"`
+	}
+	if err := json.Unmarshal(body, &push); err != nil {
+		writeError(w, http.StatusBadRequest, "bad push payload")
+		return
+	}
 	site, err := a.store.GetSiteByID(r.Context(), id)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if push.Ref != "refs/heads/"+site.Branch {
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "push to " + push.Ref + ", not " + site.Branch})
-		return
+	// One push can move several branches; only the site's own matters.
+	for _, c := range push.Push.Changes {
+		if c.New != nil && c.New.Type == "branch" && c.New.Name == site.Branch {
+			a.hookPush(w, r, id, c.New.Name, c.New.Name, false, c.New.Target.Hash, c.New.Target.Message)
+			return
+		}
+		if c.New == nil && c.Old != nil && c.Old.Type == "branch" && c.Old.Name == site.Branch {
+			a.hookPush(w, r, id, c.Old.Name, c.Old.Name, true, "", "")
+			return
+		}
 	}
-	if push.Deleted {
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": "the branch was deleted"})
-		return
-	}
-	sha, message := push.After, ""
-	if push.HeadCommit != nil {
-		sha, message = push.HeadCommit.ID, push.HeadCommit.Message
-	}
-	message, _, _ = strings.Cut(message, "\n")
-	d, status, msg := a.startDeploy(r.Context(), site, "push", truncate(sha, 64), truncate(message, 500))
-	if status != 0 {
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"status": "deploying", "deployment": d.ID})
+	a.hookPush(w, r, id, "", "other branches or tags", false, "", "")
 }
 
 func validSignature(secret, body []byte, header string) bool {

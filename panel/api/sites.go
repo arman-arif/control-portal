@@ -24,6 +24,12 @@ type siteView struct {
 	DeployScript        string `json:"deploy_script"`
 	DefaultDeployScript bool   `json:"default_deploy_script"`
 	WebhookURL          string `json:"webhook_url"`
+	// RepoProvider is github, gitlab or bitbucket: whose deploy key and
+	// webhook settings the repository has. RepoHostKeys are the confirmed
+	// keys of a host Keel has none for.
+	RepoProvider string             `json:"repo_provider"`
+	RepoHost     string             `json:"repo_host"`
+	RepoHostKeys []protocol.HostKey `json:"repo_host_keys"`
 }
 
 // siteParams is what the agent gets for a site.
@@ -43,7 +49,9 @@ func (a *API) viewSite(s store.Site) siteView {
 	p := a.siteParams(s)
 	v := siteView{Site: s, Dir: p.Dir(), Root: p.Root(), DeployScript: deployScript(s), DefaultDeployScript: s.DeployScript == nil}
 	if s.RepoURL != "" {
-		v.WebhookURL = a.webhookURL(s.ID)
+		v.WebhookURL = a.webhookURL(s)
+		v.RepoProvider, v.RepoHost = repoProvider(s.RepoURL), protocol.RepoHost(s.RepoURL)
+		v.RepoHostKeys, _ = protocol.ParseHostKeys(v.RepoHost, s.RepoHostKeys)
 	}
 	if inv, ok := a.hub.Inventory(s.ServerID); ok {
 		for _, c := range inv.Certificates {
