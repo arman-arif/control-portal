@@ -102,15 +102,18 @@ type Client struct {
 	DigitalOceanAPI string
 	HetznerAPI      string
 	VultrAPI        string
+	// AWSEndpoint returns EC2's address for a region.
+	AWSEndpoint func(region string) string
 }
 
 func New() *Client {
 	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second}, DigitalOceanAPI: "https://api.digitalocean.com",
-		HetznerAPI: "https://api.hetzner.cloud", VultrAPI: "https://api.vultr.com"}
+		HetznerAPI: "https://api.hetzner.cloud", VultrAPI: "https://api.vultr.com",
+		AWSEndpoint: func(region string) string { return "https://ec2." + region + ".amazonaws.com" }}
 }
 
 // Names lists the providers in display order.
-func (c *Client) Names() []string { return []string{"digitalocean", "hetzner", "vultr"} }
+func (c *Client) Names() []string { return []string{"digitalocean", "hetzner", "vultr", "aws"} }
 
 // Provider returns the provider with that name.
 func (c *Client) Provider(name string) (Provider, bool) {
@@ -121,6 +124,8 @@ func (c *Client) Provider(name string) (Provider, bool) {
 		return &hetzner{http: c.HTTP, api: c.HetznerAPI}, true
 	case "vultr":
 		return &vultr{http: c.HTTP, api: c.VultrAPI}, true
+	case "aws":
+		return &aws{http: c.HTTP, endpoint: c.AWSEndpoint, now: time.Now}, true
 	}
 	return nil, false
 }
