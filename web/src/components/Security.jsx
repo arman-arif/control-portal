@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api.js'
 import { Button, Card, CopyBox, ErrorNote, Field, Spinner } from './ui.jsx'
+import { createPasskey, passkeysSupported } from '../webauthn.js'
+import { timeAgo } from '../format.js'
 
 // PasswordStep asks for the password again before a security change.
 function PasswordStep({ label, onSubmit, onCancel, danger }) {
@@ -190,6 +192,108 @@ function EmailSetup({ sentTo, onConfirmed, onCancel }) {
   )
 }
 
+// PasskeyCreate names the new passkey and runs the browser's prompt from
+// the click, which some browsers require.
+function PasskeyCreate({ options, onAdded, onCancel }) {
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        setError('')
+        setBusy(true)
+        try {
+          const credential = await createPasskey(options)
+          onAdded((await api.finishPasskey(name, credential)).recovery_codes)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        Name it after where it lives, then your browser asks where to keep it: this device (fingerprint, face or PIN), a phone, or
+        a security key.
+      </p>
+      <div className="max-w-xs">
+        <Field
+          label="Name"
+          placeholder="Work laptop"
+          maxLength={60}
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy}>
+          {busy && <Spinner />}
+          Create passkey
+        </Button>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function PasskeyRow({ passkey, onRemove, onRenamed }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(passkey.name)
+  const [error, setError] = useState('')
+  if (editing) {
+    return (
+      <li className="py-2">
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            setError('')
+            try {
+              await api.renamePasskey(passkey.id, name)
+              setEditing(false)
+              onRenamed()
+            } catch (err) {
+              setError(err.message)
+            }
+          }}
+        >
+          <div className="w-64">
+            <Field label="Name" maxLength={60} autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <Button type="submit">Save</Button>
+          <Button type="button" variant="secondary" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </form>
+        <ErrorNote>{error}</ErrorNote>
+      </li>
+    )
+  }
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <span className="font-medium text-slate-800">{passkey.name}</span>
+      <span className="text-xs text-slate-500">
+        added {timeAgo(passkey.created_at)} · {passkey.last_used_at ? `used ${timeAgo(passkey.last_used_at)}` : 'not used yet'}
+      </span>
+      <span className="ml-auto flex gap-3 text-sm">
+        <button className="text-indigo-600 hover:underline" onClick={() => setEditing(true)}>
+          Rename
+        </button>
+        <button className="text-red-600 hover:underline" onClick={onRemove}>
+          Remove
+        </button>
+      </span>
+    </li>
+  )
+}
+
 function Method({ title, on, children, actions }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
@@ -214,6 +318,8 @@ export function TwoFactorCard() {
   const [setup, setSetup] = useState(null)
   const [sentTo, setSentTo] = useState('')
   const [codes, setCodes] = useState(null)
+  const [passkeyOptions, setPasskeyOptions] = useState(null)
+  const [removing, setRemoving] = useState(null) // the passkey being removed
   const [error, setError] = useState('')
 
   const load = useCallback(() => {
@@ -237,6 +343,8 @@ export function TwoFactorCard() {
       done()
     }
   }
+
+  const passkeysOff = state && (state.passkeys_unavailable || (!passkeysSupported() && 'This browser has no passkey support.'))
 
   let body
   if (!state) {
@@ -280,21 +388,41 @@ export function TwoFactorCard() {
         }}
       />
     )
-  } else if (step === 'totp-off' || step === 'email-off') {
-    const last = [state.totp, state.email].filter(Boolean).length === 1
+  } else if (step === 'passkey-password') {
+    body = (
+      <PasswordStep
+        label="Continue"
+        onCancel={done}
+        onSubmit={async (password) => {
+          setPasskeyOptions(await api.beginPasskey(password))
+          setStep('passkey')
+        }}
+      />
+    )
+  } else if (step === 'passkey') {
+    body = <PasskeyCreate options={passkeyOptions} onCancel={done} onAdded={turnedOn} />
+  } else if (step === 'totp-off' || step === 'email-off' || step === 'passkey-off') {
+    const last = (state.totp ? 1 : 0) + (state.email ? 1 : 0) + state.passkeys.length === 1
+    const what = {
+      'totp-off': 'Turn off the authenticator app',
+      'email-off': 'Turn off email codes',
+      'passkey-off': `Remove “${removing?.name}”`,
+    }
     body = (
       <div className="space-y-3">
         <p className="text-sm text-slate-700">
           {last
             ? 'This is your only method: turning it off turns two-factor login off and deletes your recovery codes.'
-            : 'Your other method and your recovery codes keep working.'}
+            : 'Your other methods and your recovery codes keep working.'}
         </p>
         <PasswordStep
-          label={step === 'totp-off' ? 'Turn off the authenticator app' : 'Turn off email codes'}
+          label={what[step]}
           danger
           onCancel={done}
           onSubmit={async (password) => {
-            await (step === 'totp-off' ? api.disableTOTP(password) : api.disableEmail2FA(password))
+            if (step === 'totp-off') await api.disableTOTP(password)
+            else if (step === 'email-off') await api.disableEmail2FA(password)
+            else await api.deletePasskey(removing.id, password)
             done()
           }}
         />
@@ -304,11 +432,39 @@ export function TwoFactorCard() {
     body = (
       <div className="space-y-3">
         <p className="text-sm text-slate-700">
-          With two-factor login, a password alone is not enough to get in: you also type a code from your phone or your email.
-          Anyone who can log in to Keel can reach your servers, so turn it on. An authenticator app is the safer choice: email is
-          only as safe as the mailbox.
+          With two-factor login, a password alone is not enough to get in: you also use a passkey, or type a code from your phone
+          or your email. Anyone who can log in to Keel can reach your servers, so turn it on. Passkeys and authenticator apps are
+          the safer choices: email is only as safe as the mailbox.
         </p>
         <div className="divide-y divide-slate-100">
+          <Method
+            title="Passkeys"
+            on={state.passkeys.length > 0}
+            actions={
+              <Button variant="secondary" disabled={!!passkeysOff} onClick={() => setStep('passkey-password')}>
+                Add a passkey
+              </Button>
+            }
+          >
+            {passkeysOff
+              ? `Not available here: ${passkeysOff}.`
+              : 'Your fingerprint, face or PIN on this device, a phone, or a security key.'}
+            {state.passkeys.length > 0 && (
+              <ul className="mt-1 divide-y divide-slate-100">
+                {state.passkeys.map((p) => (
+                  <PasskeyRow
+                    key={p.id}
+                    passkey={p}
+                    onRenamed={load}
+                    onRemove={() => {
+                      setRemoving(p)
+                      setStep('passkey-off')
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+          </Method>
           <Method
             title="Authenticator app"
             on={state.totp}

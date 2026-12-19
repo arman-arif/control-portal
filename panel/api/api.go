@@ -118,6 +118,11 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/account/2fa/email", a.requireUser(a.handleSetupEmail))
 	mux.Handle("POST /api/account/2fa/email/confirm", a.requireUser(a.handleConfirmEmail))
 	mux.Handle("POST /api/account/2fa/email/disable", a.requireUser(a.handleDisableEmail))
+	mux.HandleFunc("POST /api/auth/2fa/passkey", a.handleBeginPasskeyLogin)
+	mux.Handle("POST /api/account/2fa/passkeys", a.requireUser(a.handleBeginPasskey))
+	mux.Handle("POST /api/account/2fa/passkeys/finish", a.requireUser(a.handleFinishPasskey))
+	mux.Handle("PATCH /api/account/2fa/passkeys/{id}", a.requireUser(a.handleRenamePasskey))
+	mux.Handle("DELETE /api/account/2fa/passkeys/{id}", a.requireUser(a.handleDeletePasskey))
 
 	mux.Handle("GET /api/servers", a.requireUser(a.handleListServers))
 	mux.Handle("POST /api/servers", a.requireUser(a.handleCreateServer))

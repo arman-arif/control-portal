@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -120,6 +121,9 @@ func recoveryHash(code string) []byte {
 // twoFactorMethods lists what a user can finish a login with.
 func twoFactorMethods(t store.TwoFactor) []string {
 	var m []string
+	if t.Passkeys > 0 {
+		m = append(m, "passkey")
+	}
 	if t.TOTPSecret != nil {
 		m = append(m, "totp")
 	}
@@ -175,6 +179,8 @@ func (a *API) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Method string `json:"method"`
 		Code   string `json:"code"`
+		// Credential is the browser's answer for a passkey.
+		Credential json.RawMessage `json:"credential"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -224,6 +230,18 @@ func (a *API) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 	case "email":
 		ok = t.Email && p.EmailCodeHash != nil && p.EmailCodeExpires != nil && time.Now().Before(*p.EmailCodeExpires) &&
 			subtle.ConstantTimeCompare(p.EmailCodeHash, emailCodeHash(pendingHash, in.Code)) == 1
+	case "passkey":
+		if t.Passkeys > 0 && p.WebAuthnSession != nil {
+			// A challenge is answered once, right or wrong.
+			if err := a.store.SetPendingWebAuthnSession(r.Context(), pendingHash, nil); err != nil {
+				internalError(w, err)
+				return
+			}
+			if ok, err = a.checkPasskeyLogin(r.Context(), u, p.WebAuthnSession, in.Credential); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
 	case "recovery":
 		if t.Enabled() {
 			if ok, err = a.store.UseRecoveryCode(r.Context(), u.ID, recoveryHash(in.Code)); err != nil {
@@ -290,9 +308,20 @@ func (a *API) handleGetTwoFactor(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	mailReady := err == nil
+	keys, err := a.store.Passkeys(r.Context(), userFrom(r).ID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	unavailable := ""
+	if _, err := a.webAuthn(); err != nil {
+		unavailable = err.Error()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled": t.Enabled(), "totp": t.TOTPSecret != nil, "email": t.Email,
-		"recovery_left": t.RecoveryLeft, "mail_ready": err == nil,
+		"recovery_left": t.RecoveryLeft, "mail_ready": mailReady,
+		"passkeys": keys, "passkeys_unavailable": unavailable,
 	})
 }
 
