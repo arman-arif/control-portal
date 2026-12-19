@@ -194,15 +194,24 @@ type Server struct {
 	LastSeenAt   *time.Time `json:"last_seen_at"`
 	CreatedAt    time.Time  `json:"created_at"`
 	RootTools    bool       `json:"root_tools"`
+	// Cloud fields are set for a server Keel created at a provider.
+	// CloudAccountID is nil once that account was removed from Keel.
+	CloudAccountID *int64 `json:"cloud_account_id"`
+	CloudProvider  string `json:"cloud_provider"`
+	CloudID        string `json:"cloud_id"`
+	CloudRegion    string `json:"cloud_region"`
+	CloudSize      string `json:"cloud_size"`
 }
 
 const serverCols = `id, name, hostname, os, kernel, arch, cpus, agent_version, ip,
-	agent_secret_hash IS NOT NULL, linked_at, last_seen_at, created_at, root_tools`
+	agent_secret_hash IS NOT NULL, linked_at, last_seen_at, created_at, root_tools,
+	cloud_account_id, cloud_provider, cloud_id, cloud_region, cloud_size`
 
 func scanServer(row pgx.Row) (Server, error) {
 	var sv Server
 	err := row.Scan(&sv.ID, &sv.Name, &sv.Hostname, &sv.OS, &sv.Kernel, &sv.Arch, &sv.CPUs,
-		&sv.AgentVersion, &sv.IP, &sv.Linked, &sv.LinkedAt, &sv.LastSeenAt, &sv.CreatedAt, &sv.RootTools)
+		&sv.AgentVersion, &sv.IP, &sv.Linked, &sv.LinkedAt, &sv.LastSeenAt, &sv.CreatedAt, &sv.RootTools,
+		&sv.CloudAccountID, &sv.CloudProvider, &sv.CloudID, &sv.CloudRegion, &sv.CloudSize)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sv, ErrNotFound
 	}

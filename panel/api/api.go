@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arman-arif/control-portal/panel/cloud"
 	"github.com/arman-arif/control-portal/panel/githost"
 	"github.com/arman-arif/control-portal/panel/github"
 	"github.com/arman-arif/control-portal/panel/hub"
@@ -41,6 +42,8 @@ type Config struct {
 	// DeleteFromStorage removes one backup from a bucket; tests replace it.
 	DeleteFromStorage func(ctx context.Context, st protocol.S3Storage, location string) error
 	GitHubWeb         string // https://github.com unless set (for tests)
+	// Cloud talks to cloud providers; tests point it at fakes.
+	Cloud *cloud.Client
 	// GitHosts talks to gitlab.com and Bitbucket; tests point it at fakes.
 	GitHosts *githost.Client
 }
@@ -53,6 +56,7 @@ type API struct {
 	logins  *rateLimiter
 	github  *github.Client
 	githost *githost.Client
+	cloud   *cloud.Client
 	// started is when the panel started: agents get time to reconnect
 	// before they are reported offline.
 	started time.Time
@@ -76,12 +80,15 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	if cfg.GitHubWeb == "" {
 		cfg.GitHubWeb = "https://github.com"
 	}
+	if cfg.Cloud == nil {
+		cfg.Cloud = cloud.New()
+	}
 	if cfg.GitHosts == nil {
 		cfg.GitHosts = githost.New()
 	}
 	gh := github.New()
 	gh.API = cfg.GitHubAPI
-	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh, githost: cfg.GitHosts, started: time.Now()}
+	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh, githost: cfg.GitHosts, cloud: cfg.Cloud, started: time.Now()}
 	a.jobs.OnFinish = func(ctx context.Context, job store.Job) {
 		a.jobFinished(ctx, job)
 		a.databaseJobFinished(ctx, job)
@@ -180,6 +187,11 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("GET /api/github-app/repositories", a.requireUser(a.handleGitHubAppRepos))
 	// Signed with the app's webhook secret instead of a session.
 	mux.HandleFunc("POST /api/hooks/github-app", a.handleGitHubAppWebhook)
+	mux.Handle("GET /api/cloud-accounts", a.requireUser(a.handleListCloudAccounts))
+	mux.Handle("POST /api/cloud-accounts", a.requireUser(a.handleCreateCloudAccount))
+	mux.Handle("DELETE /api/cloud-accounts/{id}", a.requireUser(a.handleDeleteCloudAccount))
+	mux.Handle("GET /api/cloud-accounts/{id}/options", a.requireUser(a.handleCloudOptions))
+	mux.Handle("GET /api/servers/{id}/cloud", a.requireUser(a.handleServerCloud))
 	mux.Handle("GET /api/git-hosts", a.requireUser(a.handleListGitHosts))
 	mux.Handle("PUT /api/git-hosts/{provider}", a.requireUser(a.handleSaveGitApp))
 	mux.Handle("DELETE /api/git-hosts/{provider}", a.requireUser(a.handleDeleteGitHost))
