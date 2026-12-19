@@ -35,6 +35,12 @@ func (a *API) planInstall(w http.ResponseWriter, r *http.Request, sv store.Serve
 		return installPlan{}, false
 	}
 	plan := installPlan{App: app}
+	if _, composer := protocol.ComposerPackages[app]; composer {
+		if inv, ok := a.hub.Inventory(sv.ID); ok && inv.Composer == "" {
+			writeError(w, http.StatusConflict, "Composer is not installed on this server; install it from the Stack tab")
+			return plan, false
+		}
+	}
 	if !protocol.InstallNeedsDatabase(app) {
 		return plan, true
 	}
@@ -56,7 +62,11 @@ func (a *API) planInstall(w http.ResponseWriter, r *http.Request, sv store.Serve
 		return slices.ContainsFunc(dbs, func(d store.Database) bool { return d.Name == name }) ||
 			slices.ContainsFunc(users, func(u store.DBUser) bool { return u.Name == name })
 	}
-	plan.DBName = installDBName(p.Domain, taken)
+	prefix := "app_"
+	if app == protocol.InstallWordPress {
+		prefix = "wp_"
+	}
+	plan.DBName = installDBName(prefix, p.Domain, taken)
 	if plan.DBName == "" {
 		writeError(w, http.StatusConflict, "couldn't pick a free database name for "+p.Domain+"; drop an unused one first")
 		return plan, false
@@ -66,8 +76,8 @@ func (a *API) planInstall(w http.ResponseWriter, r *http.Request, sv store.Serve
 
 // installDBName turns a domain into a database name nothing on the server
 // uses yet, such as wp_example_com or wp_example_com_2.
-func installDBName(domain string, taken func(string) bool) string {
-	base := []byte("wp_")
+func installDBName(prefix, domain string, taken func(string) bool) string {
+	base := []byte(prefix)
 	for i := 0; i < len(domain) && len(base) < 28; i++ {
 		c := domain[i]
 		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {

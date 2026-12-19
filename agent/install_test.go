@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,5 +166,121 @@ func TestInstallRejectsBadParams(t *testing.T) {
 		if res := runSiteInstall(context.Background(), logs.send, "j1", raw); res.OK {
 			t.Errorf("%s: installed", name)
 		}
+	}
+}
+
+func TestInstallFrameworks(t *testing.T) {
+	secret := strings.Repeat("k9Zq", 6)
+	for _, app := range []string{protocol.InstallLaravel, protocol.InstallSymfony, protocol.InstallCodeIgniter} {
+		t.Run(app, func(t *testing.T) {
+			f := newFakeSystem(t)
+			oldUser, oldInput := runAsUser, runAsUserWithInput
+			t.Cleanup(func() { runAsUser, runAsUserWithInput = oldUser, oldInput })
+			site := testSite()
+			root := f.root + site.Dir()
+			var ran []string
+			// Composer is played by a few files of the kind each project has.
+			runAsUser = func(ctx context.Context, out io.Writer, s protocol.Site, dir string, env []string, name string, args ...string) (string, error) {
+				ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+				if name != "bash" {
+					return "", nil
+				}
+				if args[len(args)-1] != composerCreateScript || !slices.Contains(env, "KEEL_PACKAGE="+protocol.ComposerPackages[app]) {
+					t.Errorf("composer ran as %q with %q", args, env)
+				}
+				os.Remove(root + "/public/index.php")
+				files := map[string]string{"public/index.php": "<?php // front controller\n", "composer.json": "{}\n"}
+				switch app {
+				case protocol.InstallLaravel:
+					files[".env"] = "APP_NAME=Laravel\nAPP_ENV=local\nAPP_DEBUG=true\nAPP_URL=http://localhost\n\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_PORT=3306\n# DB_DATABASE=laravel\n# DB_USERNAME=root\n# DB_PASSWORD=\n\nSESSION_DRIVER=database\n"
+				case protocol.InstallCodeIgniter:
+					files["env"] = "# CI_ENVIRONMENT = production\n# app.baseURL = ''\n"
+				}
+				for name, body := range files {
+					if err := os.WriteFile(root+"/"+name, []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return "", nil
+			}
+			runAsUserWithInput = func(ctx context.Context, s protocol.Site, dir string, stdin string, name string, args ...string) (string, string, error) {
+				cmd := exec.CommandContext(ctx, name, args...)
+				cmd.Dir, cmd.Stdin = f.root+dir, strings.NewReader(stdin)
+				var out, errOut bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &out, &errOut
+				err := cmd.Run()
+				return out.String(), errOut.String(), err
+			}
+			p := protocol.SiteInstall{Site: site, App: app}
+			if protocol.InstallNeedsDatabase(app) {
+				p.Database, p.DBUser, p.DBPassword = "app_example_com", "app_example_com", secret
+			}
+			raw, _ := json.Marshal(p)
+			install := func() (protocol.JobResult, string) {
+				var logs logCapture
+				res := runSiteInstall(context.Background(), logs.send, "j1", raw)
+				return res, logs.text.String()
+			}
+			if res := f.run(siteApplySteps(site, stackWithPHP)); !res.OK {
+				t.Fatalf("site: %+v", res)
+			}
+			if res, _ := install(); res.OK || !strings.Contains(res.Error, "Composer is not installed") {
+				t.Fatalf("without Composer: %+v", res)
+			}
+			os.MkdirAll(f.root+"/usr/bin", 0o755)
+			os.WriteFile(f.root+composerPath, nil, 0o755)
+
+			res, log := install()
+			if !res.OK {
+				t.Fatalf("install: %+v\n%s", res, log)
+			}
+			if index := f.read(site.Dir() + "/public/index.php"); !strings.Contains(index, "front controller") {
+				t.Fatalf("index.php = %q", index)
+			}
+			if dest, err := os.Readlink(f.root + "/usr/local/lib/keel/php8.3/php"); err != nil || dest != "/usr/bin/php8.3" {
+				t.Fatalf("php shim: %q, %v", dest, err)
+			}
+			switch app {
+			case protocol.InstallLaravel:
+				env := f.read(site.Dir() + "/.env")
+				for _, want := range []string{"APP_ENV=production\n", "APP_DEBUG=false\n", "APP_URL=http://example.com\n", "DB_CONNECTION=mysql\n", "DB_HOST=localhost\n",
+					"DB_DATABASE=app_example_com\n", "DB_USERNAME=app_example_com\n", "DB_PASSWORD=" + secret + "\n", "APP_NAME=Laravel\n", "SESSION_DRIVER=database\n"} {
+					if !strings.Contains(env, want) {
+						t.Errorf(".env misses %q:\n%s", want, env)
+					}
+				}
+				if strings.Contains(env, "sqlite") || strings.Contains(env, "# DB_") || strings.Count(env, "DB_DATABASE=") != 1 {
+					t.Errorf(".env:\n%s", env)
+				}
+				if !slices.Contains(ran, "php artisan migrate --force --no-interaction") {
+					t.Errorf("ran %q", ran)
+				}
+				if strings.Contains(log, secret) {
+					t.Error("the job log holds the database password")
+				}
+			case protocol.InstallSymfony:
+				if local := f.read(site.Dir() + "/.env.local"); !strings.Contains(local, "APP_ENV=prod\n") {
+					t.Errorf(".env.local = %q", local)
+				}
+			case protocol.InstallCodeIgniter:
+				if env := f.read(site.Dir() + "/.env"); !strings.Contains(env, "\nCI_ENVIRONMENT = production\n") || !strings.Contains(env, "app.baseURL = 'http://example.com/'\n") {
+					t.Errorf(".env = %q", env)
+				}
+			}
+			// Not a second time: the site has a project now.
+			if res, _ := install(); res.OK || !strings.Contains(res.Error, "new, empty site") {
+				t.Fatalf("second install: %+v", res)
+			}
+		})
+	}
+}
+
+func TestSetEnvVars(t *testing.T) {
+	got := setEnvVars("A=1\n# B=old\n  #C=x\nBB=keep\n", [][2]string{{"B", "2"}, {"C", "3"}, {"D", "4"}})
+	if want := "A=1\nB=2\nC=3\nBB=keep\nD=4\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := setEnvVars("", [][2]string{{"A", "1"}}); got != "\nA=1\n" && got != "A=1\n" {
+		t.Fatalf("empty file: %q", got)
 	}
 }

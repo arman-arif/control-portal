@@ -25,6 +25,9 @@ export const componentNames = {
 // Apps Keel installs into a new site, as protocol.Installs.
 export const installNames = {
   wordpress: 'WordPress',
+  laravel: 'Laravel',
+  symfony: 'Symfony',
+  codeigniter: 'CodeIgniter',
 }
 
 const siteActionLabels = {
