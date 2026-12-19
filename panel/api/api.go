@@ -170,6 +170,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/sites/{id}/backup-schedule", a.requireUser(a.handleSetSchedule))
 	mux.Handle("GET /api/databases/{id}/backup-schedule", a.requireUser(a.handleGetSchedule))
 	mux.Handle("PUT /api/databases/{id}/backup-schedule", a.requireUser(a.handleSetSchedule))
+	mux.Handle("PUT /api/servers/{id}/root-tools", a.requireUser(a.handleSetRootTools))
+	mux.Handle("GET /api/servers/{id}/cron", a.requireUser(a.handleListCron))
+	mux.Handle("POST /api/servers/{id}/cron", a.requireUser(a.handleCreateCron))
+	mux.Handle("PUT /api/cron/{id}", a.requireUser(a.handleUpdateCron))
+	mux.Handle("DELETE /api/cron/{id}", a.requireUser(a.handleDeleteCron))
+	mux.Handle("POST /api/cron/{id}/run", a.requireUser(a.handleRunCron))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 

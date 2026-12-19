@@ -29,6 +29,7 @@ var queuedTimeouts = map[string]time.Duration{
 	protocol.ActionBackupCreate:  2 * time.Hour,
 	protocol.ActionBackupDelete:  10 * time.Minute,
 	protocol.ActionBackupRestore: 2 * time.Hour,
+	protocol.ActionCronRun:       time.Hour,
 }
 
 type sendFunc func(typ, id string, v any) error
@@ -67,6 +68,8 @@ func runQueuedJob(ctx context.Context, send sendFunc, id string, job protocol.Jo
 		return runBackupJob(ctx, send, id, job)
 	case protocol.ActionBackupRestore:
 		return runRestoreJob(ctx, send, id, job.Params)
+	case protocol.ActionCronRun:
+		return runCronRun(ctx, send, id, job.Params)
 	case protocol.ActionSiteDeploy:
 		var d protocol.Deploy
 		if err := json.Unmarshal(job.Params, &d); err != nil {

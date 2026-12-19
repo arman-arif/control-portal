@@ -167,15 +167,16 @@ type Server struct {
 	LinkedAt     *time.Time `json:"linked_at"`
 	LastSeenAt   *time.Time `json:"last_seen_at"`
 	CreatedAt    time.Time  `json:"created_at"`
+	RootTools    bool       `json:"root_tools"`
 }
 
 const serverCols = `id, name, hostname, os, kernel, arch, cpus, agent_version, ip,
-	agent_secret_hash IS NOT NULL, linked_at, last_seen_at, created_at`
+	agent_secret_hash IS NOT NULL, linked_at, last_seen_at, created_at, root_tools`
 
 func scanServer(row pgx.Row) (Server, error) {
 	var sv Server
 	err := row.Scan(&sv.ID, &sv.Name, &sv.Hostname, &sv.OS, &sv.Kernel, &sv.Arch, &sv.CPUs,
-		&sv.AgentVersion, &sv.IP, &sv.Linked, &sv.LinkedAt, &sv.LastSeenAt, &sv.CreatedAt)
+		&sv.AgentVersion, &sv.IP, &sv.Linked, &sv.LinkedAt, &sv.LastSeenAt, &sv.CreatedAt, &sv.RootTools)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sv, ErrNotFound
 	}

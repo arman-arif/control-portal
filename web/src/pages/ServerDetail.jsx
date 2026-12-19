@@ -9,12 +9,14 @@ import { StackCard } from '../components/Stack.jsx'
 import { SitesCard } from '../components/Sites.jsx'
 import { DatabasesCard } from '../components/Databases.jsx'
 import { ServerBackupsCard } from '../components/Backups.jsx'
+import { CronCard } from '../components/Cron.jsx'
+import { RootToolsCard } from '../components/RootTools.jsx'
 import { formatBytes, formatUptime, percent, timeAgo } from '../format.js'
 
 export default function ServerDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { data: server, error } = usePolling(() => api.server(id), 5000, id)
+  const { data: server, error, refresh: refreshServer } = usePolling(() => api.server(id), 5000, id)
   const { data: stats, refresh: refreshStats } = usePolling(() => api.stats(id), 5000, id)
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = tabs.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
@@ -94,11 +96,13 @@ export default function ServerDetail() {
                 </Card>
               </div>
               <Services serverId={server.id} online={server.online} services={stats?.services ?? []} onChange={refreshStats} />
+              <RootToolsCard server={server} onChange={refreshServer} />
             </>
           )}
           {tab === 'sites' && <SitesCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
           {tab === 'databases' && <DatabasesCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
           {tab === 'backups' && <ServerBackupsCard serverId={server.id} online={server.online} />}
+          {tab === 'cron' && <CronCard serverId={server.id} online={server.online} />}
           {tab === 'stack' && <StackCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
           {tab === 'jobs' && <JobsCard serverId={server.id} online={server.online} />}
         </>
@@ -112,6 +116,7 @@ const tabs = [
   { id: 'sites', label: 'Sites' },
   { id: 'databases', label: 'Databases' },
   { id: 'backups', label: 'Backups' },
+  { id: 'cron', label: 'Cron' },
   { id: 'stack', label: 'Stack' },
   { id: 'jobs', label: 'Jobs' },
 ]

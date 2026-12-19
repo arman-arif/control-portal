@@ -39,6 +39,12 @@ const dbActionLabels = {
 }
 
 export function jobLabel(action, params) {
+  if (action === 'cron.sync') {
+    const who = params?.user === 'root' ? 'root' : params?.user ?? ''
+    return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
+  }
+  if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
+  if (action === 'server.root_tools') return params?.enabled ? 'Turn on root tools' : 'Turn off root tools'
   if (action === 'backup.create') {
     return params?.site ? `Back up ${params.site.domain}` : `Back up database ${params?.databases?.[0] ?? ''}`.trim()
   }
