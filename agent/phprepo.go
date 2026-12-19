@@ -155,6 +155,20 @@ func installSuryKeyring(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
+// osReleaseValue reads one value from /etc/os-release, or "".
+func osReleaseValue(key string) string {
+	b, err := os.ReadFile(rooted(osReleasePath))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, key+"="); ok {
+			return strings.Trim(v, `"'`)
+		}
+	}
+	return ""
+}
+
 // osCodename reads the release codename, such as noble, from /etc/os-release.
 func osCodename() (string, error) {
 	b, err := os.ReadFile(rooted(osReleasePath))

@@ -13,7 +13,7 @@ Self-hosted control panel for servers and their sites. A **panel** (Go API + Pos
 - **No UI component libraries.** Shared UI bits go in `web/src/components/ui.jsx`.
 - Self-hosted first, but keep multi-tenant possible: owned rows carry `user_id`, and queries scope by it.
 - Names: product is Keel; binaries, services and env vars use the `keel-`/`KEEL_` prefix.
-- Target servers: Ubuntu 22.04 and 24.04 LTS with systemd.
+- Target servers: Ubuntu 22.04 and 24.04 LTS and Debian 12 and 13, with systemd. The install script refuses anything else (`KEEL_ANY_OS=1` overrides). The recipes are the same on both; differences are data, not branches: `Inventory.OS` (the os-release id) makes `StackConflict` refuse MySQL on Debian, and the first cron job installs `cron` where an image lacks it. `/var/lib/keel` must stay 0755 (`ensureStateDir`): Nginx and site users pass through it. Test on all four with `scripts/lxc-dev.sh` (`keel-vps-{noble,jammy,bookworm,trixie}`).
 
 ## Layout
 

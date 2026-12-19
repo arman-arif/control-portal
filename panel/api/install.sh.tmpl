@@ -14,6 +14,23 @@ fail() { echo "keel: $*" >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || fail "systemd is required."
 command -v curl >/dev/null 2>&1 || fail "curl is required."
 
+# Keel manages Ubuntu 22.04 and 24.04 and Debian 12 and 13. On anything
+# else its package recipes would fail later, so stop here. Set
+# KEEL_ANY_OS=1 to try regardless.
+OS_RELEASE="${KEEL_OS_RELEASE:-/etc/os-release}"
+OS_ID=""; OS_VERSION=""
+if [ -r "$OS_RELEASE" ]; then
+  OS_ID="$(. "$OS_RELEASE" && echo "${ID:-}")"
+  OS_VERSION="$(. "$OS_RELEASE" && echo "${VERSION_ID:-}")"
+fi
+case "$OS_ID $OS_VERSION" in
+  "ubuntu 22.04"|"ubuntu 24.04"|"debian 12"|"debian 13") ;;
+  *)
+    [ "${KEEL_ANY_OS:-}" = 1 ] || fail "this is ${OS_ID:-an unknown system} ${OS_VERSION}. Keel manages Ubuntu 22.04 and 24.04 and Debian 12 and 13."
+    echo "keel: ${OS_ID:-unknown} ${OS_VERSION} is not a system Keel manages; going on because KEEL_ANY_OS=1" >&2
+    ;;
+esac
+
 case "$(uname -m)" in
   x86_64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;

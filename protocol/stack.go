@@ -72,6 +72,9 @@ type Inventory struct {
 	Composer string   `json:"composer"`
 	// Supervisor keeps sites' workers running.
 	Supervisor string `json:"supervisor"`
+	// OS is the distribution's id from /etc/os-release, such as ubuntu or
+	// debian: some components exist on one and not the other.
+	OS string `json:"os"`
 	// Python is the system Python 3, once it can make the environments
 	// Python sites run in.
 	Python string `json:"python"`
@@ -100,6 +103,7 @@ func (inv Inventory) Clean() Inventory {
 		Nginx: version(inv.Nginx), MySQL: version(inv.MySQL), MariaDB: version(inv.MariaDB),
 		Redis: version(inv.Redis), NodeJS: version(inv.NodeJS), Certbot: version(inv.Certbot), Composer: version(inv.Composer),
 		Supervisor: version(inv.Supervisor), Python: version(inv.Python),
+		OS:  osID(inv.OS),
 		PHP: []string{}, Certificates: []Certificate{},
 	}
 	for _, c := range inv.Certificates {
@@ -135,9 +139,22 @@ func NodeMajor(version string) string {
 // StackConflict explains why p can't be installed on a server with inv, or
 // returns "" when it can. Installing something already there is allowed and
 // does nothing harmful: apt just reports it as up to date.
+var osIDPattern = regexp.MustCompile(`^[a-z0-9._-]{1,32}$`)
+
+// osID keeps a distribution id only if it looks like one.
+func osID(id string) string {
+	if osIDPattern.MatchString(id) {
+		return id
+	}
+	return ""
+}
+
 func StackConflict(p StackInstall, inv Inventory) string {
 	switch p.Component {
 	case ComponentMySQL:
+		if inv.OS == "debian" {
+			return "Debian has no MySQL package; install MariaDB, which works the same for Keel"
+		}
 		if inv.MariaDB != "" {
 			return "MariaDB is installed; a server runs MySQL or MariaDB, not both"
 		}

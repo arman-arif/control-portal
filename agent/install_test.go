@@ -146,6 +146,24 @@ func TestInstallWordPress(t *testing.T) {
 		t.Fatalf("download left behind: %v", left)
 	}
 
+	// The download folder is root's alone, but the folder above it stays
+	// open: Nginx and site users pass through it for ACME challenges and
+	// worker scripts.
+	if info, err := os.Stat(f.root + stateDir); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("%s mode: %v, %v", stateDir, info, err)
+	}
+	if info, err := os.Stat(f.root + installTmpDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("%s mode: %v, %v", installTmpDir, info, err)
+	}
+	// A server where an older agent left it private is repaired.
+	os.Chmod(f.root+stateDir, 0o700)
+	if err := ensureStateDir(); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(f.root + stateDir); info.Mode().Perm() != 0o755 {
+		t.Fatalf("%s was not opened again: %v", stateDir, info.Mode())
+	}
+
 	// Never over a site that has files of its own.
 	if res, _ := install(); res.OK || !strings.Contains(res.Error, "new, empty site") {
 		t.Fatalf("second install: %+v", res)

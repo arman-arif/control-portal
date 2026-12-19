@@ -20,6 +20,7 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - GitHub App (optional): create one for your account or organization from Settings, then let sites deploy private repositories through it with short-lived tokens and a single webhook
 - GitLab and Bitbucket: deploy from gitlab.com, bitbucket.org or your own GitLab the same way, with the site's deploy key or a public https address, and on every push through each host's own webhook (GitLab's secret token, Bitbucket's signed requests). For a host Keel has no SSH keys for, it shows the keys the server sees and you confirm their fingerprints once
 - Connect gitlab.com or Bitbucket (optional): register an OAuth application there, paste its id and secret under Settings, and approve the connection. A site's Deployments tab then lets you pick a repository from a list, and one button adds the site's deploy key and webhook to it. Deploys still use the site's own key
+- Debian 12 and 13 servers work like Ubuntu ones: the same stack, sites, HTTPS, workers and one-click installs. Debian has no MySQL package, so the Stack tab offers MariaDB there. Servers Keel creates at a cloud provider are Ubuntu
 - Cloud servers (DigitalOcean, Hetzner Cloud, Vultr, AWS EC2): save an API token (for AWS, an IAM access key) under Settings → Cloud accounts, and Add server can create the machine too: pick a region, size and Ubuntu version, and it installs the Keel agent on first boot and links itself. Removing such a server asks whether to also destroy it at the provider, which takes the server's name typed out
 - Environment: edit a site's `.env` file from its page; it is read from and saved straight to the server, and Keel keeps no copy
 - Backups: back up a site (its folder, `.env` included, and the databases you choose for it) or a single database on demand. Backups are kept on the server in `/var/backups/keel`, readable only by root, so they share the site's disk (a backup only starts if there is room for it), or in S3-compatible storage (Amazon S3, R2, B2, Wasabi, MinIO…) added on the Settings page with a test button; its secret key is stored encrypted and only sent to a server with a backup job, and Keel doesn't encrypt backups, so keep the bucket private and use HTTPS (with plain HTTP, `.env` files and dumps cross the network unencrypted). Backups in storage outlive their server: after a server is removed they stay listed under the storage on the Settings page and can be deleted there. Restores go onto the server a backup came from. A file in the site folder that the site user can't read fails the backup, with the file named in the error. Backups of deleted sites and databases stay listed on the server's Backups tab until you delete them
@@ -121,7 +122,7 @@ A deploy checks out the branch in the site folder as the site's own user, leavin
 
 ## Linking a server
 
-In the panel, click **Add server**, then run the command it shows on a fresh Ubuntu 22.04/24.04 server as root:
+In the panel, click **Add server**, then run the command it shows on a fresh Ubuntu 22.04/24.04 or Debian 12/13 server as root (on Debian without `sudo`, leave that word out). The script stops on any other system:
 
 ```sh
 curl -fsSL https://panel.example.com/install.sh | sudo bash -s -- <token>

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net/http"
 	"os"
@@ -30,6 +31,20 @@ const (
 	maxInstallDownload = 200 << 20
 	installTmpDir      = "/var/lib/keel/tmp"
 )
+
+// stateDir is Keel's own folder. Other users must be able to pass through
+// it: Nginx reads ACME challenges in it and Supervisor, as a site's user,
+// runs worker scripts in it. What is private in it sets its own mode.
+const stateDir = "/var/lib/keel"
+
+// ensureStateDir makes stateDir, and opens it again if something left it
+// private.
+func ensureStateDir() error {
+	if err := os.MkdirAll(rooted(stateDir), 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(rooted(stateDir), 0o755)
+}
 
 // runAsUserFrom is runAsUser with stdin from a reader, for unpacking an
 // archive root downloaded without letting the site user's tools run as root.
@@ -112,7 +127,11 @@ func download(ctx context.Context, url string) (path, sum string, err error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", "", errors.New(resp.Status)
 	}
-	if err := os.MkdirAll(rooted(installTmpDir), 0o700); err != nil {
+	if err := ensureStateDir(); err != nil {
+		return "", "", err
+	}
+	// Downloads are root's alone until they are checked and unpacked.
+	if err := os.Mkdir(rooted(installTmpDir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", "", err
 	}
 	f, err := os.CreateTemp(rooted(installTmpDir), "install-*")

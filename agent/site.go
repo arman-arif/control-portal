@@ -631,6 +631,9 @@ func ensureCert(ctx context.Context, out io.Writer, s protocol.Site, inv protoco
 	if inv.Certbot == "" {
 		return errors.New("Certbot is not installed; install it from the server's Stack tab")
 	}
+	if err := ensureStateDir(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(rooted(acmeWebroot), 0o755); err != nil {
 		return err
 	}
