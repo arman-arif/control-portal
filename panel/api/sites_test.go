@@ -258,7 +258,7 @@ func TestSiteTypes(t *testing.T) {
 	_, secret := registerAgent(t, srv.URL, token)
 	agent := connectAgent(t, srv.URL, secret)
 	// No PHP: enough for every other type.
-	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0", NodeJS: "22.11.0"})
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0", NodeJS: "22.11.0", Python: "3.12.3"})
 	eventually(t, func() bool {
 		var snap struct{ Inventory *protocol.Inventory }
 		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
@@ -291,6 +291,21 @@ func TestSiteTypes(t *testing.T) {
 		t.Fatalf("PHP site without PHP = %d", code)
 	}
 
+	// Node.js and Python sites need theirs too.
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0"})
+	eventually(t, func() bool {
+		return c.do("POST", sites, map[string]any{"domain": "a.example.com", "type": "python"}, nil) == 409
+	})
+	if code := c.do("POST", sites, map[string]any{"domain": "a.example.com", "type": "node"}, nil); code != 409 {
+		t.Fatalf("Node.js site without Node.js = %d", code)
+	}
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0", NodeJS: "22.11.0", Python: "3.12.3"})
+	eventually(t, func() bool {
+		var snap struct{ Inventory *protocol.Inventory }
+		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
+		return snap.Inventory != nil && snap.Inventory.Python != ""
+	})
+
 	// A static site: no PHP, no port, served from the folder itself.
 	var static siteResponse
 	if code := c.do("POST", sites, map[string]any{"domain": "docs.example.com", "type": "static"}, &static); code != 202 {
@@ -311,6 +326,9 @@ func TestSiteTypes(t *testing.T) {
 	}
 	if code := c.do("POST", sites, map[string]any{"domain": "api.example.com", "type": "python", "web_dir": "static"}, &python); code != 202 {
 		t.Fatalf("python = %d", code)
+	}
+	if !strings.Contains(python.Site.DeployScript, "pip install") {
+		t.Fatalf("python deploy script = %q", python.Site.DeployScript)
 	}
 	if node.Site.Type != "node" || node.Site.Port != protocol.AppPortMin || python.Site.Type != "python" || python.Site.Port != protocol.AppPortMin+1 || python.Site.WebDir != "static" {
 		t.Fatalf("node = %+v, python = %+v", node.Site, python.Site)

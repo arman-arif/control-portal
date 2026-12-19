@@ -123,6 +123,10 @@ func otherRecipe(p protocol.StackInstall) []step {
 		return []step{aptUpdate(), aptInstall("composer")}
 	case protocol.ComponentSupervisor:
 		return []step{aptUpdate(), aptInstall("supervisor")}
+	case protocol.ComponentPython:
+		// The distribution's Python 3, with what a site needs to make its
+		// own environment and build packages that have C parts.
+		return []step{aptUpdate(), aptInstall("python3", "python3-venv", "python3-pip", "python3-dev", "build-essential")}
 	}
 	return nil
 }
@@ -229,7 +233,7 @@ func commandResult(ctx context.Context, err error) protocol.JobResult {
 
 // inventoryPackages are the packages whose installed versions make up the
 // inventory. dpkg-query expands the pattern itself.
-var inventoryPackages = []string{"nginx", "mysql-server", "mariadb-server", "redis-server", "nodejs", "certbot", "composer", "supervisor", "php*-fpm"}
+var inventoryPackages = []string{"nginx", "mysql-server", "mariadb-server", "redis-server", "nodejs", "certbot", "composer", "supervisor", "python3-venv", "php*-fpm"}
 
 // collectInventory asks dpkg which stack packages are installed.
 func collectInventory(ctx context.Context) (protocol.Inventory, error) {
@@ -274,6 +278,13 @@ func parseInventory(out string) protocol.Inventory {
 			inv.Composer = version
 		case "supervisor":
 			inv.Supervisor = version
+		case "python3-venv":
+			// The package's version trails the interpreter's patch
+			// releases, so only 3.12 of 3.12.3 is worth showing.
+			if parts := strings.SplitN(version, ".", 3); len(parts) >= 2 {
+				version = parts[0] + "." + parts[1]
+			}
+			inv.Python = version
 		default:
 			if v, ok := strings.CutPrefix(pkg, "php"); ok {
 				if v, ok := strings.CutSuffix(v, "-fpm"); ok {

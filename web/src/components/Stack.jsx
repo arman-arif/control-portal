@@ -15,10 +15,11 @@ const components = [
   { id: 'mysql', note: 'Database server. Pick MySQL or MariaDB.' },
   { id: 'mariadb', note: 'Database server. Pick MySQL or MariaDB.' },
   { id: 'redis', note: 'Cache and queue store' },
-  { id: 'nodejs', versions: NODE_VERSIONS, note: 'For building front-end assets, from NodeSource' },
+  { id: 'nodejs', versions: NODE_VERSIONS, note: 'For Node.js sites and building front-end assets, from NodeSource' },
   { id: 'certbot', note: "For free Let's Encrypt certificates" },
   { id: 'composer', note: 'PHP dependencies, used by the default deploy script' },
-  { id: 'supervisor', note: "Keeps sites' workers running, such as queue workers" },
+  { id: 'supervisor', note: "Keeps sites' workers and apps running" },
+  { id: 'python', note: 'Python 3 with venv and pip, for Python sites. Each site gets its own environment.' },
 ]
 
 const isActive = (status) => status === 'queued' || status === 'running'

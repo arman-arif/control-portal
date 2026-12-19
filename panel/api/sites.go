@@ -92,6 +92,10 @@ func (a *API) checkSiteFits(w http.ResponseWriter, r *http.Request, sv store.Ser
 			writeError(w, http.StatusConflict, "Node.js is not installed on this server; install it from the Stack tab")
 			return false
 		}
+		if p.Kind() == protocol.SitePython && inv.Python == "" {
+			writeError(w, http.StatusConflict, "Python is not installed on this server; install it from the Stack tab")
+			return false
+		}
 		if p.Kind() == protocol.SitePHP && !slices.Contains(inv.PHP, p.PHPVersion) {
 			writeError(w, http.StatusConflict, "PHP "+p.PHPVersion+" is not installed on this server; install it from the Stack tab")
 			return false

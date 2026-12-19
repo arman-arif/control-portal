@@ -17,10 +17,11 @@ const (
 	ComponentCertbot    = "certbot"
 	ComponentComposer   = "composer"
 	ComponentSupervisor = "supervisor"
+	ComponentPython     = "python"
 )
 
 // Components lists the installable components in display order.
-var Components = []string{ComponentNginx, ComponentPHP, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentNodeJS, ComponentCertbot, ComponentComposer, ComponentSupervisor}
+var Components = []string{ComponentNginx, ComponentPHP, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentNodeJS, ComponentCertbot, ComponentComposer, ComponentSupervisor, ComponentPython}
 
 // PHPVersions are the PHP versions Keel installs, from packages.sury.org.
 var PHPVersions = []string{"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
@@ -44,7 +45,7 @@ func (p StackInstall) Validate() error {
 		versions = PHPVersions
 	case ComponentNodeJS:
 		versions = NodeVersions
-	case ComponentNginx, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentCertbot, ComponentComposer, ComponentSupervisor:
+	case ComponentNginx, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentCertbot, ComponentComposer, ComponentSupervisor, ComponentPython:
 		if p.Version != "" {
 			return fmt.Errorf("%s takes no version", p.Component)
 		}
@@ -71,6 +72,9 @@ type Inventory struct {
 	Composer string   `json:"composer"`
 	// Supervisor keeps sites' workers running.
 	Supervisor string `json:"supervisor"`
+	// Python is the system Python 3, once it can make the environments
+	// Python sites run in.
+	Python string `json:"python"`
 	// Certificates are the certificates of Keel sites on the server.
 	Certificates []Certificate `json:"certificates"`
 }
@@ -95,8 +99,8 @@ func (inv Inventory) Clean() Inventory {
 	out := Inventory{
 		Nginx: version(inv.Nginx), MySQL: version(inv.MySQL), MariaDB: version(inv.MariaDB),
 		Redis: version(inv.Redis), NodeJS: version(inv.NodeJS), Certbot: version(inv.Certbot), Composer: version(inv.Composer),
-		Supervisor: version(inv.Supervisor),
-		PHP:        []string{}, Certificates: []Certificate{},
+		Supervisor: version(inv.Supervisor), Python: version(inv.Python),
+		PHP: []string{}, Certificates: []Certificate{},
 	}
 	for _, c := range inv.Certificates {
 		if len(out.Certificates) == maxCertificates || ValidateDomain(c.Domain) != nil {
