@@ -52,6 +52,8 @@ type API struct {
 	// started is when the panel started: agents get time to reconnect
 	// before they are reported offline.
 	started time.Time
+	// auditPruned is when old audit log entries were last deleted.
+	auditPruned time.Time
 }
 
 func New(cfg Config, st *store.Store, h *hub.Hub) *API {
@@ -105,6 +107,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
 	mux.Handle("GET /api/auth/me", a.requireUser(a.handleMe))
+	mux.Handle("GET /api/audit", a.requireUser(a.handleListAudit))
 
 	mux.Handle("GET /api/servers", a.requireUser(a.handleListServers))
 	mux.Handle("POST /api/servers", a.requireUser(a.handleCreateServer))
@@ -211,7 +214,7 @@ func (a *API) Handler() http.Handler {
 	})
 	mux.Handle("/", spaHandler(a.cfg.WebDir))
 
-	return csrfGuard(mux)
+	return a.auditMiddleware(csrfGuard(mux))
 }
 
 // csrfGuard requires a custom header on state-changing browser API calls.

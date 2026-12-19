@@ -2,7 +2,7 @@
 
 Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cloudways-style managed hosting and aaPanel-style server tools in one place. See [docs/SPEC.md](docs/SPEC.md) for the full blueprint.
 
-## What works today (v1 and milestone 4)
+## What works today (v1, milestone 4, and milestone 5 so far)
 
 - Create the owner account and log in
 - Add a server and get a one-line install command
@@ -30,6 +30,7 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - Database browser: **Browse** on a database lists its tables (estimated rows, size), shows rows 100 at a time sorted by any column, with each table's structure, and edits, inserts and deletes rows of tables with a primary key (binary values as 0x hex, NULL as a checkbox). The SQL tab runs any SQL in that database as the database server's root user: statements run in order until one fails, at most 30 seconds each, and results show at most 1000 rows. The mysql client's own commands (`\!`, `system`, `source`) and `LOAD DATA LOCAL` are turned off, so the SQL tab can't reach the server's shell or files. Changes are listed in the server's jobs by table and operation, never with values or SQL
 - File manager: a site's Files tab (and the server's, for any of its sites) browses the site's home folder as the site's own user, so it can reach only what that user can. Open and save text files up to 1 MB, upload files up to 512 MB, download, make folders, rename or move, change permissions and delete. With root tools on, the server's Files tab can also browse the whole server as root. Changes are listed in the server's jobs by path, never with their contents
 - Users and SSH keys: the server's Users tab lists root and every user with a uid of 1000 or more, with their SSH keys (type, fingerprint, comment). Add or remove keys of a site's user at any time; its first key gives it a login shell (SSH and SFTP in its own home) and removing its last key takes it away. With root tools on, manage the keys of root and any other user, and create users (key login only, optionally with passwordless sudo, checked with `visudo`); only users Keel created can be deleted or have their sudo changed
+- Audit log: Settings → Audit log lists every change made in Keel (who, what, when, from which IP, and whether it was done or refused), logins, failed logins and logouts, and views of secrets (a site's .env, file contents, table rows), newest first, filterable by person. Request bodies are never recorded. Entries are kept for a year. Jobs show who started them
 - Root tools: a per-server switch on the Overview, off by default, turned on by typing the server's name. While it is on, anyone who can log in to Keel can run commands as root on that server (root cron jobs, SSH keys of root and other users, new users with sudo, the whole server in the file manager); turning it off removes root's cron jobs from the server and keeps them in the panel, paused
 
 ## Layout

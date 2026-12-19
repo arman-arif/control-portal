@@ -55,6 +55,7 @@ func (a *API) RunScheduler(ctx context.Context) {
 	defer t.Stop()
 	for {
 		a.runSchedules(ctx, time.Now())
+		a.pruneAudit(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
