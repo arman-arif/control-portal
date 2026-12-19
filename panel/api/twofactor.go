@@ -8,7 +8,10 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"log"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
@@ -116,10 +119,17 @@ func recoveryHash(code string) []byte {
 
 // twoFactorMethods lists what a user can finish a login with.
 func twoFactorMethods(t store.TwoFactor) []string {
-	if !t.Enabled() {
-		return nil
+	var m []string
+	if t.TOTPSecret != nil {
+		m = append(m, "totp")
 	}
-	return []string{"totp", "recovery"}
+	if t.Email {
+		m = append(m, "email")
+	}
+	if t.Enabled() {
+		m = append(m, "recovery")
+	}
+	return m
 }
 
 func (a *API) issuer() string {
@@ -180,7 +190,8 @@ func (a *API) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pendingHash := hashToken(c.Value)
-	u, attempts, err := a.store.PendingSessionAttempt(r.Context(), pendingHash)
+	p, err := a.store.PendingSessionAttempt(r.Context(), pendingHash)
+	u, attempts := p.User, p.Attempts
 	if isNotFound(err) {
 		writeError(w, http.StatusUnauthorized, "the login expired; log in again")
 		return
@@ -210,6 +221,9 @@ func (a *API) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	case "email":
+		ok = t.Email && p.EmailCodeHash != nil && p.EmailCodeExpires != nil && time.Now().Before(*p.EmailCodeExpires) &&
+			subtle.ConstantTimeCompare(p.EmailCodeHash, emailCodeHash(pendingHash, in.Code)) == 1
 	case "recovery":
 		if t.Enabled() {
 			if ok, err = a.store.UseRecoveryCode(r.Context(), u.ID, recoveryHash(in.Code)); err != nil {
@@ -271,7 +285,15 @@ func (a *API) handleGetTwoFactor(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"totp": t.Enabled(), "recovery_left": t.RecoveryLeft})
+	_, err = a.store.GetSMTP(r.Context(), userFrom(r).ID)
+	if err != nil && !isNotFound(err) {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": t.Enabled(), "totp": t.TOTPSecret != nil, "email": t.Email,
+		"recovery_left": t.RecoveryLeft, "mail_ready": err == nil,
+	})
 }
 
 // handleSetupTOTP makes a new secret, kept aside until a code confirms it.
@@ -325,15 +347,15 @@ func (a *API) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, hashes := newRecoveryCodes()
-	if err := a.store.EnableTOTP(r.Context(), u.ID, t.TOTPPending, step, hashes); isNotFound(err) {
+	made, err := a.store.EnableTOTP(r.Context(), u.ID, t.TOTPPending, step, hashes)
+	if isNotFound(err) {
 		writeError(w, http.StatusConflict, "start the setup again")
 		return
 	} else if err != nil {
 		internalError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+	writeRecoveryCodes(w, made, codes)
 }
 
 func (a *API) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
@@ -374,4 +396,143 @@ func (a *API) handleNewRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+}
+
+// writeRecoveryCodes answers turning a method on: with the new recovery
+// codes, shown this once, when it was the user's first method.
+func writeRecoveryCodes(w http.ResponseWriter, made bool, codes []string) {
+	if !made {
+		codes = nil
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+}
+
+// Email codes: 6 digits, good for emailCodeTTL, kept as a hash salted with
+// what they are for (a pending session's token hash, or the user's id).
+
+const emailCodeTTL = 10 * time.Minute
+
+func newEmailCode() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%06d", n.Int64())
+}
+
+func emailCodeHash(salt []byte, code string) []byte {
+	h := sha256.New()
+	h.Write(salt)
+	h.Write([]byte(strings.ReplaceAll(strings.TrimSpace(code), " ", "")))
+	return h.Sum(nil)
+}
+
+func setupSalt(userID int64) []byte { return []byte(fmt.Sprintf("email-2fa-setup:%d", userID)) }
+
+func emailCodeBody(code, purpose, ip string) string {
+	return fmt.Sprintf(`Your Keel code is %s
+
+Type it in the panel to %s. It works for 10 minutes. The request came from %s.
+
+If this wasn't you, someone knows your Keel password: change it.
+`, code, purpose, ip)
+}
+
+// handleSendLoginEmail emails a code for the browser's pending login.
+func (a *API) handleSendLoginEmail(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		writeError(w, http.StatusUnauthorized, "the login expired; log in again")
+		return
+	}
+	pendingHash := hashToken(c.Value)
+	code := newEmailCode()
+	u, err := a.store.SetPendingEmailCode(r.Context(), pendingHash, emailCodeHash(pendingHash, code), time.Now().Add(emailCodeTTL))
+	switch {
+	case errors.Is(err, store.ErrTooSoon):
+		writeError(w, http.StatusTooManyRequests, "a code was sent a moment ago; check your inbox, or wait 30 seconds")
+		return
+	case isNotFound(err):
+		writeError(w, http.StatusUnauthorized, "the login expired; log in again")
+		return
+	case err != nil:
+		internalError(w, err)
+		return
+	}
+	setAuditActor(r, u, "auth.2fa_email_sent")
+	if err := a.mailTo(r.Context(), u.ID, u.Email, "Your Keel login code", emailCodeBody(code, "finish logging in", a.clientIP(r))); err != nil {
+		log.Printf("emailing a login code to user %d: %v", u.ID, err)
+		writeError(w, http.StatusBadGateway, "the email couldn't be sent; use another method or a recovery code")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"sent_to": maskEmail(u.Email)})
+}
+
+// maskEmail shows enough of an address to recognize it.
+func maskEmail(e string) string {
+	at := strings.LastIndexByte(e, '@')
+	if at < 1 {
+		return e
+	}
+	return e[:1] + strings.Repeat("•", min(at-1, 6)) + e[at:]
+}
+
+// handleSetupEmail emails a code that turns email codes on.
+func (a *API) handleSetupEmail(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) || !a.checkPassword(w, r, in.Password) {
+		return
+	}
+	u := userFrom(r)
+	code := newEmailCode()
+	if err := a.store.SetEmailSetupCode(r.Context(), u.ID, emailCodeHash(setupSalt(u.ID), code), time.Now().Add(emailCodeTTL)); err != nil {
+		internalError(w, err)
+		return
+	}
+	err := a.mailTo(r.Context(), u.ID, u.Email, "Your Keel code", emailCodeBody(code, "turn on email codes", a.clientIP(r)))
+	if errors.Is(err, errNoMail) {
+		writeError(w, http.StatusConflict, "set up email in Settings first")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusBadGateway, "sending failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"sent_to": u.Email})
+}
+
+func (a *API) handleConfirmEmail(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u := userFrom(r)
+	codes, hashes := newRecoveryCodes()
+	made, err := a.store.EnableEmail2FA(r.Context(), u.ID, emailCodeHash(setupSalt(u.ID), in.Code), hashes)
+	if errors.Is(err, store.ErrWrongCode) {
+		writeError(w, http.StatusUnprocessableEntity, "wrong or expired code; send a new one if it keeps failing")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeRecoveryCodes(w, made, codes)
+}
+
+func (a *API) handleDisableEmail(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) || !a.checkPassword(w, r, in.Password) {
+		return
+	}
+	if err := a.store.DisableEmail2FA(r.Context(), userFrom(r).ID); err != nil {
+		internalError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
