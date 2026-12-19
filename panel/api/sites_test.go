@@ -243,3 +243,108 @@ func TestSiteSSL(t *testing.T) {
 		t.Fatalf("update params %+v", params)
 	}
 }
+
+func TestSiteTypes(t *testing.T) {
+	srv := newTestServer(t)
+	c := newClient(t, srv.URL)
+	c.do("POST", "/api/auth/signup", credentials{"owner@example.com", "password123"}, nil)
+	var created struct {
+		Server  serverView  `json:"server"`
+		Install installInfo `json:"install"`
+	}
+	c.do("POST", "/api/servers", map[string]string{"name": "Web 1"}, &created)
+	sites := fmt.Sprintf("/api/servers/%d/sites", created.Server.ID)
+	token := created.Install.Command[strings.LastIndex(created.Install.Command, " ")+1:]
+	_, secret := registerAgent(t, srv.URL, token)
+	agent := connectAgent(t, srv.URL, secret)
+	// Nginx only: enough for every type but PHP.
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0"})
+	eventually(t, func() bool {
+		var snap struct{ Inventory *protocol.Inventory }
+		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
+		return snap.Inventory != nil
+	})
+	finish := func() protocol.Site {
+		t.Helper()
+		envID, job := agent.readJob(t)
+		var p protocol.Site
+		if err := json.Unmarshal(job.Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Validate(); err != nil {
+			t.Fatalf("the agent would refuse %s: %v", job.Params, err)
+		}
+		agent.send(t, protocol.TypeJobResult, envID, protocol.JobResult{OK: true})
+		return p
+	}
+
+	for _, bad := range []map[string]any{
+		{"domain": "a.example.com", "type": "ruby"},
+		{"domain": "a.example.com", "type": "static", "php_version": "8.3"},
+		{"domain": "a.example.com", "type": "node", "php_version": "8.3"},
+	} {
+		if code := c.do("POST", sites, bad, nil); code != 400 {
+			t.Fatalf("%v = %d, want 400", bad, code)
+		}
+	}
+	if code := c.do("POST", sites, map[string]any{"domain": "a.example.com", "type": "php", "php_version": "8.3"}, nil); code != 409 {
+		t.Fatalf("PHP site without PHP = %d", code)
+	}
+
+	// A static site: no PHP, no port, served from the folder itself.
+	var static siteResponse
+	if code := c.do("POST", sites, map[string]any{"domain": "docs.example.com", "type": "static"}, &static); code != 202 {
+		t.Fatalf("static = %d", code)
+	}
+	if v := static.Site; v.Type != "static" || v.PHPVersion != "" || v.Port != 0 || v.WebDir != "" || v.Root != "/home/k_docs_example_com/docs.example.com" ||
+		strings.Contains(v.DeployScript, "composer") || !v.DefaultDeployScript {
+		t.Fatalf("static = %+v", v)
+	}
+	if p := finish(); p.Type != "static" || p.Port != 0 {
+		t.Fatalf("static params = %+v", p)
+	}
+
+	// Apps get the lowest free port of the server.
+	var node, python siteResponse
+	if code := c.do("POST", sites, map[string]any{"domain": "app.example.com", "type": "node"}, &node); code != 202 {
+		t.Fatalf("node = %d", code)
+	}
+	if code := c.do("POST", sites, map[string]any{"domain": "api.example.com", "type": "python", "web_dir": "static"}, &python); code != 202 {
+		t.Fatalf("python = %d", code)
+	}
+	if node.Site.Type != "node" || node.Site.Port != protocol.AppPortMin || python.Site.Type != "python" || python.Site.Port != protocol.AppPortMin+1 || python.Site.WebDir != "static" {
+		t.Fatalf("node = %+v, python = %+v", node.Site, python.Site)
+	}
+	if p := finish(); p.Type != "node" || p.Port != protocol.AppPortMin {
+		t.Fatalf("node params = %+v", p)
+	}
+	finish()
+
+	// The type is fixed; other settings change as for any site.
+	nodeURL := fmt.Sprintf("/api/sites/%d", node.Site.ID)
+	if code := c.do("PATCH", nodeURL, map[string]any{"type": "static"}, nil); code != 400 {
+		t.Fatalf("changing the type = %d", code)
+	}
+	if code := c.do("PATCH", nodeURL, map[string]any{"php_version": "8.3"}, nil); code != 400 {
+		t.Fatalf("PHP version on an app = %d", code)
+	}
+	var updated siteResponse
+	if code := c.do("PATCH", nodeURL, map[string]any{"type": "node", "web_dir": "public", "aliases": []string{"www.app.example.com"}}, &updated); code != 202 {
+		t.Fatalf("update = %d", code)
+	}
+	if p := finish(); p.Port != protocol.AppPortMin || p.WebDir != "public" || p.Type != "node" || updated.Site.Port != protocol.AppPortMin {
+		t.Fatalf("updated params = %+v", p)
+	}
+
+	// A deleted app's port is free for the next one.
+	if code := c.do("DELETE", nodeURL, nil, nil); code != 202 {
+		t.Fatalf("delete = %d", code)
+	}
+	finish()
+	eventually(t, func() bool { return c.do("GET", nodeURL, nil, nil) == 404 })
+	var next siteResponse
+	if code := c.do("POST", sites, map[string]any{"domain": "next.example.com", "type": "node"}, &next); code != 202 || next.Site.Port != protocol.AppPortMin {
+		t.Fatalf("next = %d, %+v", code, next.Site)
+	}
+	finish()
+}

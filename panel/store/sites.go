@@ -21,6 +21,7 @@ const (
 
 var (
 	ErrDomainTaken = errors.New("domain already used by a site on this server")
+	ErrNoAppPort   = errors.New("no app port is free on this server")
 	errUserTaken   = errors.New("system user taken")
 )
 
@@ -30,8 +31,10 @@ type Site struct {
 	Domain     string   `json:"domain"`
 	Aliases    []string `json:"aliases"`
 	SystemUser string   `json:"system_user"`
+	Type       string   `json:"type"` // php, static, node or python
 	WebDir     string   `json:"web_dir"`
-	PHPVersion string   `json:"php_version"`
+	PHPVersion string   `json:"php_version"` // "" unless the site is PHP
+	Port       int      `json:"port"`        // where an app listens; 0 for other sites
 	SSL        bool     `json:"ssl"`
 	ACMEEmail  string   `json:"acme_email"`
 	RepoURL    string   `json:"repo_url"`
@@ -53,12 +56,14 @@ type Site struct {
 }
 
 const siteCols = `id, server_id, domain, aliases, unix_user, web_dir, php_version, ssl, acme_email, status, error, created_at,
-	repo_url, branch, deploy_script, deploy_timeout, deploy_key, user_id, github_installation_id, staging_of, staging_job_id`
+	repo_url, branch, deploy_script, deploy_timeout, deploy_key, user_id, github_installation_id, staging_of, staging_job_id,
+	type, COALESCE(port, 0)`
 
 func scanSite(row pgx.Row) (Site, error) {
 	var s Site
 	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Aliases, &s.SystemUser, &s.WebDir, &s.PHPVersion, &s.SSL, &s.ACMEEmail, &s.Status, &s.Error, &s.CreatedAt,
-		&s.RepoURL, &s.Branch, &s.DeployScript, &s.DeployTimeout, &s.DeployKey, &s.UserID, &s.GitHubInstallationID, &s.StagingOf, &s.StagingJobID)
+		&s.RepoURL, &s.Branch, &s.DeployScript, &s.DeployTimeout, &s.DeployKey, &s.UserID, &s.GitHubInstallationID, &s.StagingOf, &s.StagingJobID,
+		&s.Type, &s.Port)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -70,29 +75,46 @@ func scanSite(row pgx.Row) (Site, error) {
 
 // NewSite is what CreateSite needs; the system user is picked from
 // SystemUserBase, with a numeric suffix if another site on the server has it.
+// With AppPorts set, the site gets the lowest port in that range that no
+// other site on the server has.
 type NewSite struct {
 	ServerID       int64
 	Domain         string
 	Aliases        []string
 	SystemUserBase string
+	Type           string
 	WebDir         string
 	PHPVersion     string
+	AppPorts       [2]int // first and last port to pick from; zero for a site that is not an app
 }
 
 func (s *Store) CreateSite(ctx context.Context, userID int64, in NewSite) (Site, error) {
-	for i := 1; i <= 50; i++ {
-		name := in.SystemUserBase
-		if i > 1 {
-			name += "_" + strconv.Itoa(i)
-		}
-		site, err := scanSite(s.db.QueryRow(ctx, `INSERT INTO sites(server_id, user_id, domain, aliases, unix_user, web_dir, php_version)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+siteCols,
-			in.ServerID, userID, in.Domain, in.Aliases, name, in.WebDir, in.PHPVersion))
+	if in.Type == "" {
+		in.Type = "php"
+	}
+	name := in.SystemUserBase
+	// Each pass fixes one clash: a taken system user, or a port another
+	// request took at the same moment.
+	for suffix, tries := 1, 0; suffix <= 50 && tries < 100; tries++ {
+		site, err := scanSite(s.db.QueryRow(ctx, `INSERT INTO sites(server_id, user_id, domain, aliases, unix_user, web_dir, php_version, type, port)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 > 0 THEN
+				(SELECT p FROM generate_series($9::int, $10::int) AS p
+					WHERE NOT EXISTS (SELECT 1 FROM sites WHERE server_id=$1 AND port=p) ORDER BY p LIMIT 1) END)
+			RETURNING `+siteCols,
+			in.ServerID, userID, in.Domain, in.Aliases, name, in.WebDir, in.PHPVersion, in.Type, in.AppPorts[0], in.AppPorts[1]))
 		switch uniqueViolation(err) {
 		case "sites_server_domain_key":
 			return Site{}, ErrDomainTaken
 		case "sites_server_unix_user_key":
+			suffix++
+			name = in.SystemUserBase + "_" + strconv.Itoa(suffix)
 			continue
+		case "sites_server_port_key":
+			continue
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "sites_app_port_check" {
+			return Site{}, ErrNoAppPort
 		}
 		return site, err
 	}

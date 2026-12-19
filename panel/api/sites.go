@@ -27,7 +27,11 @@ type siteView struct {
 
 // siteParams is what the agent gets for a site.
 func (a *API) siteParams(s store.Site) protocol.Site {
-	p := protocol.Site{Domain: s.Domain, Aliases: s.Aliases, SystemUser: s.SystemUser, WebDir: s.WebDir, PHPVersion: s.PHPVersion, SSL: s.SSL}
+	p := protocol.Site{Domain: s.Domain, Aliases: s.Aliases, SystemUser: s.SystemUser, WebDir: s.WebDir, PHPVersion: s.PHPVersion, Port: s.Port, SSL: s.SSL}
+	// A PHP site goes out without a type, as agents older than site types expect.
+	if s.Type != protocol.SitePHP {
+		p.Type = s.Type
+	}
 	if s.SSL || s.ACMEEmail != "" {
 		p.ACME = &protocol.ACME{Email: s.ACMEEmail, Server: a.cfg.ACMEServer}
 	}
@@ -55,6 +59,7 @@ func (a *API) viewSite(s store.Site) siteView {
 // left out from one set to empty.
 type siteInput struct {
 	Domain     string    `json:"domain"`
+	Type       *string   `json:"type"`
 	Aliases    *[]string `json:"aliases"`
 	WebDir     *string   `json:"web_dir"`
 	PHPVersion *string   `json:"php_version"`
@@ -83,7 +88,7 @@ func (a *API) checkSiteFits(w http.ResponseWriter, r *http.Request, sv store.Ser
 			writeError(w, http.StatusConflict, "Nginx is not installed on this server; install it from the Stack tab")
 			return false
 		}
-		if !slices.Contains(inv.PHP, p.PHPVersion) {
+		if p.Kind() == protocol.SitePHP && !slices.Contains(inv.PHP, p.PHPVersion) {
 			writeError(w, http.StatusConflict, "PHP "+p.PHPVersion+" is not installed on this server; install it from the Stack tab")
 			return false
 		}
@@ -126,7 +131,16 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	p := protocol.Site{Domain: strings.ToLower(strings.TrimSpace(in.Domain)), Aliases: []string{}, WebDir: "public"}
+	p := protocol.Site{Domain: strings.ToLower(strings.TrimSpace(in.Domain)), Aliases: []string{}}
+	if in.Type != nil && *in.Type != protocol.SitePHP {
+		p.Type = *in.Type
+	}
+	if p.Kind() == protocol.SitePHP {
+		p.WebDir = "public"
+	}
+	if p.IsApp() {
+		p.Port = protocol.AppPortMin // stands in until the store picks the real one
+	}
 	if in.Aliases != nil {
 		p.Aliases = cleanNames(*in.Aliases)
 	}
@@ -145,11 +159,12 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := accountID(r)
-	site, err := a.store.CreateSite(r.Context(), userID, store.NewSite{
-		ServerID: sv.ID, Domain: p.Domain, Aliases: p.Aliases, SystemUserBase: p.SystemUser, WebDir: p.WebDir, PHPVersion: p.PHPVersion,
-	})
+	site, err := a.store.CreateSite(r.Context(), userID, newSite(sv.ID, p))
 	if errors.Is(err, store.ErrDomainTaken) {
 		writeError(w, http.StatusConflict, p.Domain+" already has a site on this server")
+		return
+	} else if errors.Is(err, store.ErrNoAppPort) {
+		writeError(w, http.StatusConflict, "this server has no free port left for another app")
 		return
 	} else if err != nil {
 		internalError(w, err)
@@ -161,6 +176,17 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"site": a.viewSite(site), "job": job})
+}
+
+// newSite is the row for a site that passed Validate. An app's port is picked
+// by the store, whatever p.Port holds.
+func newSite(serverID int64, p protocol.Site) store.NewSite {
+	n := store.NewSite{ServerID: serverID, Domain: p.Domain, Aliases: p.Aliases, SystemUserBase: p.SystemUser,
+		Type: p.Kind(), WebDir: p.WebDir, PHPVersion: p.PHPVersion}
+	if p.IsApp() {
+		n.AppPorts = [2]int{protocol.AppPortMin, protocol.AppPortMax}
+	}
+	return n
 }
 
 // siteFromPath loads the site named by {id} for the current user, writing an
@@ -213,6 +239,10 @@ func (a *API) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Domain != "" && in.Domain != site.Domain {
 		writeError(w, http.StatusBadRequest, "a site's domain can't be changed; add the new name as an alias, or create a new site")
+		return
+	}
+	if in.Type != nil && *in.Type != site.Type {
+		writeError(w, http.StatusBadRequest, "a site's type can't be changed; create a new site instead")
 		return
 	}
 	p := a.siteParams(site)

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -78,21 +79,42 @@ func knownHostsPath(s protocol.Site) string {
 // deploy script's PATH.
 func phpShimDir(version string) string { return "/usr/local/lib/keel/php" + version }
 
+// sitePath is the PATH for commands run as the site user: a PHP site's own
+// PHP version comes first.
+func sitePath(s protocol.Site) string {
+	const path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	if s.PHPVersion == "" {
+		return path
+	}
+	return phpShimDir(s.PHPVersion) + ":" + path
+}
+
+// siteVars tells a site's commands about the site: its PHP, or the port its
+// app must listen on.
+func siteVars(s protocol.Site) []string {
+	vars := []string{"KEEL_DOMAIN=" + s.Domain, "KEEL_SITE_DIR=" + s.Dir()}
+	if s.PHPVersion != "" {
+		vars = append(vars, "KEEL_PHP=/usr/bin/php"+s.PHPVersion)
+	}
+	if s.Port != 0 {
+		vars = append(vars, "KEEL_PORT="+strconv.Itoa(s.Port))
+	}
+	return vars
+}
+
 // userEnv is the whole environment for commands run as the site user.
 func userEnv(s protocol.Site, extra ...string) []string {
-	return append([]string{
+	env := []string{
 		"HOME=" + s.HomeDir(),
 		"USER=" + s.SystemUser,
 		"LOGNAME=" + s.SystemUser,
-		"PATH=" + phpShimDir(s.PHPVersion) + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"PATH=" + sitePath(s),
 		"LANG=C.UTF-8",
 		"NO_COLOR=1", // logs are read in a browser, not a terminal
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_SSH_COMMAND=ssh -i " + deployKeyPath(s) + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + knownHostsPath(s),
-		"KEEL_DOMAIN=" + s.Domain,
-		"KEEL_SITE_DIR=" + s.Dir(),
-		"KEEL_PHP=/usr/bin/php" + s.PHPVersion,
-	}, extra...)
+	}
+	return append(append(env, siteVars(s)...), extra...)
 }
 
 // ensureOwnedDir makes a directory in the site user's home, owned by them.
@@ -244,8 +266,10 @@ func runDeploy(ctx context.Context, send sendFunc, id string, d protocol.Deploy)
 				fmt.Fprintln(out, "the deploy script is empty")
 				return nil
 			}
-			if err := ensurePHPShim(s.PHPVersion); err != nil {
-				return err
+			if s.PHPVersion != "" {
+				if err := ensurePHPShim(s.PHPVersion); err != nil {
+					return err
+				}
 			}
 			if err := ensureOwnedDir(s, s.HomeDir()+"/.keel", 0o700); err != nil {
 				return err

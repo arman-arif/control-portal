@@ -53,7 +53,8 @@ func (a *API) handleCreateStaging(w http.ResponseWriter, r *http.Request) {
 	if domain == "" {
 		domain = "staging." + live.Domain
 	}
-	p := protocol.Site{Domain: domain, Aliases: []string{}, WebDir: live.WebDir, PHPVersion: live.PHPVersion, SystemUser: protocol.SystemUserBase(domain)}
+	p := a.siteParams(live) // same type and settings; the copy gets its own port
+	p.Domain, p.Aliases, p.SystemUser, p.SSL, p.ACME = domain, []string{}, protocol.SystemUserBase(domain), false, nil
 	if err := p.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -94,11 +95,12 @@ func (a *API) handleCreateStaging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	site, err := a.store.CreateSite(ctx, userID, store.NewSite{
-		ServerID: sv.ID, Domain: p.Domain, Aliases: p.Aliases, SystemUserBase: p.SystemUser, WebDir: p.WebDir, PHPVersion: p.PHPVersion,
-	})
+	site, err := a.store.CreateSite(ctx, userID, newSite(sv.ID, p))
 	if errors.Is(err, store.ErrDomainTaken) {
 		writeError(w, http.StatusConflict, p.Domain+" already has a site on this server")
+		return
+	} else if errors.Is(err, store.ErrNoAppPort) {
+		writeError(w, http.StatusConflict, "this server has no free port left for another app")
 		return
 	} else if err != nil {
 		internalError(w, err)

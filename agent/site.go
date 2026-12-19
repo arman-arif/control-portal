@@ -96,7 +96,28 @@ const acmeWebroot = "/var/lib/keel/acme"
 
 func certDir(s protocol.Site) string { return "/etc/letsencrypt/live/" + s.CertName() }
 
-var vhostTemplate = template.Must(template.New("vhost").Parse(`# Managed by Keel for {{.Domain}}. Keel rewrites this file; change the site in the panel instead.
+// proxyMapPath defines $keel_connection for every app's vhost: "upgrade" for
+// a WebSocket handshake, "close" otherwise.
+const proxyMapPath = "/etc/nginx/conf.d/keel-proxy.conf"
+const proxyMap = `# Managed by Keel for sites that are apps behind Nginx.
+map $http_upgrade $keel_connection {
+    default upgrade;
+    ''      close;
+}
+`
+
+var vhostTemplate = template.Must(template.New("vhost").Parse(`{{define "proxy" -}}
+        proxy_pass http://127.0.0.1:{{.Port}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $keel_connection;
+        proxy_read_timeout 300s;
+{{- end -}}
+# Managed by Keel for {{.Domain}}. Keel rewrites this file; change the site in the panel instead.
 server {
     listen 80;
     listen [::]:80;
@@ -124,15 +145,20 @@ server {
     ssl_session_cache shared:keel_ssl:10m;
     ssl_session_timeout 1d;
 {{- end}}
-
+{{if .Files}}
     root {{.Root}};
+{{- end}}
+{{- if eq .Kind "php"}}
     index index.php index.html;
+{{- else if eq .Kind "static"}}
+    index index.html;
+{{- end}}
     charset utf-8;
     client_max_body_size 64m;
 
     access_log /var/log/nginx/keel-{{.Domain}}.access.log;
     error_log /var/log/nginx/keel-{{.Domain}}.error.log;
-
+{{if eq .Kind "php"}}
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
@@ -147,11 +173,42 @@ server {
         include fastcgi_params;
         fastcgi_hide_header X-Powered-By;
     }
+{{else if eq .Kind "static"}}
+    error_page 404 /404.html;
 
+    location / {
+        try_files $uri $uri/ $uri.html =404;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+{{else}}
+    location / {
+        {{template "proxy" .}}
+    }
+{{- if .Files}}
+
+    # Files in the web directory are served without asking the app.
+    location ~* \.(?:css|js|mjs|map|json|txt|xml|ico|png|jpe?g|gif|svg|webp|avif|woff2?|ttf|otf|eot|mp4|webm|pdf)$ {
+        try_files $uri @app;
+    }
+
+    location @app {
+        {{template "proxy" .}}
+    }
+{{- end}}
+{{end}}
     location ~ /\.(?!well-known).* {
         deny all;
     }
 }
+`))
+
+var staticIndexTemplate = template.Must(template.New("index").Parse(`<!doctype html>
+<meta charset="utf-8">
+<title>{{.Domain}}</title>
+<h1>{{.Domain}} is ready</h1>
+<p>A placeholder from Keel. Deploy your site to replace it.</p>
 `))
 
 var indexTemplate = template.Must(template.New("index").Parse(`<?php
@@ -170,11 +227,14 @@ type siteTemplateData struct {
 	Socket      string
 	TLS         bool // serve HTTPS with the certificate in CertDir
 	CertDir     string
+	Kind        string
+	Files       bool // Nginx serves files from Root
 }
 
 func templateData(s protocol.Site, tls bool) siteTemplateData {
 	return siteTemplateData{Site: s, ServerNames: strings.Join(s.Names(), " "), Root: s.Root(),
-		Socket: fpmSocket(s.Domain, s.PHPVersion), TLS: tls, CertDir: certDir(s)}
+		Socket: fpmSocket(s.Domain, s.PHPVersion), TLS: tls, CertDir: certDir(s),
+		Kind: s.Kind(), Files: !s.IsApp() || s.WebDir != ""}
 }
 
 func render(t *template.Template, s protocol.Site) []byte { return renderTLS(t, s, false) }
@@ -194,10 +254,16 @@ func siteApplySteps(s protocol.Site, inv protocol.Inventory) []step {
 		{title: "check the web stack", fn: func(context.Context, io.Writer) error { return checkSiteStack(s, inv) }},
 		{title: "set up system user " + s.SystemUser, fn: func(ctx context.Context, out io.Writer) error { return ensureSiteUser(ctx, out, s) }},
 		{title: "set up " + s.Dir(), fn: func(ctx context.Context, out io.Writer) error { return ensureSiteDirs(out, s) }},
-		{title: "configure PHP " + s.PHPVersion + "-FPM", fn: func(ctx context.Context, out io.Writer) error { return applyPool(ctx, out, s) }},
-		{title: "configure Nginx", fn: func(ctx context.Context, out io.Writer) error { return applyVhost(ctx, out, s) }},
-		// Only once Nginx uses the new pool, so a version change has no gap.
-		{title: "remove pools for other PHP versions", fn: func(ctx context.Context, out io.Writer) error { return removePools(ctx, out, s.Domain, s.PHPVersion) }},
+	}
+	if s.Kind() == protocol.SitePHP {
+		steps = append(steps,
+			step{title: "configure PHP " + s.PHPVersion + "-FPM", fn: func(ctx context.Context, out io.Writer) error { return applyPool(ctx, out, s) }},
+			step{title: "configure Nginx", fn: func(ctx context.Context, out io.Writer) error { return applyVhost(ctx, out, s) }},
+			// Only once Nginx uses the new pool, so a version change has no gap.
+			step{title: "remove pools for other PHP versions", fn: func(ctx context.Context, out io.Writer) error { return removePools(ctx, out, s.Domain, s.PHPVersion) }},
+		)
+	} else {
+		steps = append(steps, step{title: "configure Nginx", fn: func(ctx context.Context, out io.Writer) error { return applyVhost(ctx, out, s) }})
 	}
 	if s.SSL {
 		steps = append(steps,
@@ -228,7 +294,7 @@ func checkSiteStack(s protocol.Site, inv protocol.Inventory) error {
 	if inv.Nginx == "" {
 		return errors.New("Nginx is not installed; install it from the server's Stack tab")
 	}
-	if !slices.Contains(inv.PHP, s.PHPVersion) {
+	if s.Kind() == protocol.SitePHP && !slices.Contains(inv.PHP, s.PHPVersion) {
 		return fmt.Errorf("PHP %s is not installed; install it from the server's Stack tab", s.PHPVersion)
 	}
 	return nil
@@ -299,15 +365,20 @@ func ensureSiteDirs(out io.Writer, s protocol.Site) error {
 	if err != nil {
 		return err
 	}
-	if len(entries) == 0 {
-		index := rooted(s.Root() + "/index.php")
-		if err := os.WriteFile(index, render(indexTemplate, s), 0o640); err != nil {
+	// An app answers its own requests, so it gets no placeholder page.
+	if len(entries) == 0 && !s.IsApp() {
+		name, tmpl := "index.php", indexTemplate
+		if s.Kind() == protocol.SiteStatic {
+			name, tmpl = "index.html", staticIndexTemplate
+		}
+		index := rooted(s.Root() + "/" + name)
+		if err := os.WriteFile(index, render(tmpl, s), 0o640); err != nil {
 			return err
 		}
 		if err := os.Lchown(index, uid, gid); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "added a placeholder %s/index.php\n", s.Root())
+		fmt.Fprintf(out, "added a placeholder %s/%s\n", s.Root(), name)
 	}
 	return nil
 }
@@ -412,6 +483,14 @@ func applyVhost(ctx context.Context, out io.Writer, s protocol.Site) error {
 		tls = err == nil
 		if !tls {
 			fmt.Fprintln(out, "no certificate yet, so the site is served over HTTP for now")
+		}
+	}
+	if s.IsApp() {
+		if err := os.MkdirAll(rooted(filepath.Dir(proxyMapPath)), 0o755); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(rooted(proxyMapPath), []byte(proxyMap)); err != nil {
+			return err
 		}
 	}
 	restoreFile, err := replaceFile(vhostPath(s.Domain), renderTLS(vhostTemplate, s, tls))

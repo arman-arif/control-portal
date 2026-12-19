@@ -24,6 +24,18 @@ export function SiteStatus({ status }) {
   )
 }
 
+// The kinds of site, as protocol.SiteTypes. An app is a process of the site's
+// user that Nginx passes requests to.
+export const siteTypes = [
+  { id: 'php', label: 'PHP', hint: 'The site gets its own system user, a PHP-FPM pool and an Nginx config.' },
+  { id: 'static', label: 'Static', hint: 'Files only, served by Nginx: plain HTML, or the build of a front-end app.' },
+  { id: 'node', label: 'Node.js', hint: 'Nginx passes requests to your app, which listens on a port Keel picks for it.' },
+  { id: 'python', label: 'Python', hint: 'Nginx passes requests to your app, which listens on a port Keel picks for it.' },
+]
+export const isApp = (type) => type === 'node' || type === 'python'
+export const siteTypeLabel = (site) =>
+  site.type === 'php' ? `PHP ${site.php_version}` : (siteTypes.find((t) => t.id === site.type)?.label ?? site.type)
+
 // Splits what a person typed into separate names, like protocol.ParseAliases.
 export const parseNames = (text) => [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))]
 
@@ -61,7 +73,7 @@ export function SitesCard({ serverId, online, inventory }) {
                 <Link to={`/sites/${s.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-slate-50">
                   <span className="font-medium">{s.domain}</span>
                   {s.aliases.length > 0 && <span className="text-xs text-slate-500">+{s.aliases.length} more</span>}
-                  <span className="text-sm text-slate-500">PHP {s.php_version}</span>
+                  <span className="text-sm text-slate-500">{siteTypeLabel(s)}</span>
                   {s.ssl && <span className="text-xs font-medium text-emerald-700">HTTPS</span>}
                   <span className="ml-auto">
                     <SiteStatus status={s.status} />
@@ -79,27 +91,37 @@ export function SitesCard({ serverId, online, inventory }) {
 function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
   const navigate = useNavigate()
   const phpVersions = inventory?.php ?? []
+  const [type, setType] = useState('php')
   const [domain, setDomain] = useState('')
   const [aliases, setAliases] = useState('')
   const [webDir, setWebDir] = useState('public')
   const [php, setPhp] = useState(phpVersions[phpVersions.length - 1] ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const isPHP = type === 'php'
 
   const missing = !inventory
     ? ''
     : !inventory.nginx
       ? 'Install Nginx from the Stack tab first.'
-      : phpVersions.length === 0
-        ? 'Install a PHP version from the Stack tab first.'
+      : isPHP && phpVersions.length === 0
+        ? 'Install a PHP version from the Stack tab first, or pick another type.'
         : ''
+
+  // Each type starts from its usual web directory.
+  const pickType = (next) => {
+    setType(next)
+    setWebDir(next === 'php' ? 'public' : '')
+  }
 
   const submit = async (e) => {
     e.preventDefault()
     setError('')
     setBusy(true)
     try {
-      const res = await api.createSite(serverId, { domain: domain.trim(), aliases: parseNames(aliases), web_dir: webDir, php_version: php })
+      const body = { domain: domain.trim(), type, aliases: parseNames(aliases), web_dir: webDir }
+      if (isPHP) body.php_version = php
+      const res = await api.createSite(serverId, body)
       onCreated()
       navigate(`/sites/${res.site.id}`)
     } catch (err) {
@@ -120,30 +142,53 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
           onChange={(e) => setAliases(e.target.value)}
         />
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-slate-700">PHP version</span>
+          <span className="mb-1 block text-sm font-medium text-slate-700">Type</span>
           <select
             className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
-            value={php}
-            onChange={(e) => setPhp(e.target.value)}
-            required
+            value={type}
+            onChange={(e) => pickType(e.target.value)}
           >
-            {phpVersions.length === 0 && <option value="">None installed</option>}
-            {phpVersions.map((v) => (
-              <option key={v} value={v}>
-                PHP {v}
+            {siteTypes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
               </option>
             ))}
           </select>
         </label>
-        <Field label="Web directory" placeholder="public" value={webDir} onChange={(e) => setWebDir(e.target.value)} />
+        {isPHP && (
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">PHP version</span>
+            <select
+              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
+              value={php}
+              onChange={(e) => setPhp(e.target.value)}
+              required
+            >
+              {phpVersions.length === 0 && <option value="">None installed</option>}
+              {phpVersions.map((v) => (
+                <option key={v} value={v}>
+                  PHP {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <Field
+          label={isApp(type) ? 'Web directory (optional)' : 'Web directory'}
+          placeholder={isPHP ? 'public' : isApp(type) ? 'none' : 'the site folder'}
+          value={webDir}
+          onChange={(e) => setWebDir(e.target.value)}
+        />
       </div>
       <p className="text-xs text-slate-500">
-        The site gets its own system user, a PHP-FPM pool and an Nginx config. The web directory is served from inside the site's folder;
-        leave it empty to serve the folder itself.
+        {siteTypes.find((t) => t.id === type).hint}{' '}
+        {isApp(type)
+          ? 'Files in the web directory, if you set one, are served by Nginx without asking the app.'
+          : "The web directory is served from inside the site's folder; leave it empty to serve the folder itself."}
       </p>
       <ErrorNote>{error}</ErrorNote>
       <div className="flex gap-2">
-        <Button type="submit" disabled={busy || !online || !!missing || !php}>
+        <Button type="submit" disabled={busy || !online || !!missing || (isPHP && !php)}>
           {busy && <Spinner />}
           Create site
         </Button>

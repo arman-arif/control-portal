@@ -28,7 +28,7 @@ func deployScript(s store.Site) string {
 	if s.DeployScript != nil {
 		return *s.DeployScript
 	}
-	return protocol.DefaultDeployScriptV1
+	return protocol.DefaultDeployScript(s.Type)
 }
 
 func (a *API) deployParams(s store.Site) protocol.Deploy {
