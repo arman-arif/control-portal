@@ -2,7 +2,7 @@
 
 Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cloudways-style managed hosting and aaPanel-style server tools in one place. See [docs/SPEC.md](docs/SPEC.md) for the full blueprint.
 
-## What works today (v1, milestone 4, and milestone 5 so far)
+## What works today (v1 and milestones 4 and 5)
 
 - Create the owner account and log in
 - Add a server and get a one-line install command
@@ -46,10 +46,20 @@ Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cl
 - Audit log: Settings → Audit log lists every change made in Keel (who, what, when, from which IP, and whether it was done or refused), logins, failed logins and logouts, and views of secrets (a site's .env, file contents, table rows), newest first, filterable by person. Request bodies are never recorded. Entries are kept for a year. Jobs show who started them
 - Root tools: a per-server switch on the Overview, off by default, turned on by typing the server's name. While it is on, anyone who can log in to Keel can run commands as root on that server (root cron jobs, SSH keys of root and other users, new users with sudo, the whole server in the file manager); turning it off removes root's cron jobs from the server and keeps them in the panel, paused
 
+### Not yet tried against the real service
+
+These parts are built and tested against stand-ins, but need accounts, keys or money to try for real, so expect to be the first:
+
+- Connecting gitlab.com or Bitbucket by OAuth, and Keel adding a deploy key and webhook there. Bitbucket is the likelier one to need a fix.
+- Creating a server at DigitalOcean, Hetzner Cloud, Vultr or AWS, its first boot linking itself, and destroying it. Start with the smallest size, and check the provider's own console after a destroy.
+- A push webhook sent by real GitLab or Bitbucket.
+
+If one of them fails, the message from the provider is shown as it came; please report it with that text.
+
 ## Layout
 
 ```
-panel/     Go: API server, database migrations, agent hub, job runner
+panel/     Go: API server, database migrations, agent hub, job runner, clients for GitHub, git hosts and cloud providers
 agent/     Go: the agent that runs on each managed server
 protocol/  Go: messages shared by the panel and the agent, and the checks both sides apply
 web/       React (plain JavaScript) + Tailwind front end
@@ -164,10 +174,10 @@ sudo systemctl restart keel-agent
 
 ## Local test servers (LXC)
 
-`scripts/lxc-dev.sh` runs PostgreSQL and two stand-in VPSes (Ubuntu 24.04 and 22.04, with systemd) as unprivileged LXC containers, so you can link real servers without a cloud account. The script header lists the one-time LXC setup.
+`scripts/lxc-dev.sh` runs PostgreSQL and four stand-in VPSes (Ubuntu 24.04 and 22.04, Debian 12 and 13, with systemd) as unprivileged LXC containers, so you can link real servers without a cloud account. The script header lists the one-time LXC setup.
 
 ```sh
-scripts/lxc-dev.sh up                    # create/start keel-db, keel-vps-noble, keel-vps-jammy
+scripts/lxc-dev.sh up                    # create/start keel-db and keel-vps-{noble,jammy,bookworm,trixie}
 eval "$(scripts/lxc-dev.sh env)"         # KEEL_DATABASE_URL, KEEL_TEST_DATABASE_URL, KEEL_PUBLIC_URL
 ./dist/keel-panel init --env-file .keel-dev.env   # once: creates the secret key
 set -a; . ./.keel-dev.env; set +a

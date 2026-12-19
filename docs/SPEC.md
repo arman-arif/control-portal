@@ -18,7 +18,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 ## 2. Who it is for
 
 - **Developers and small agencies** who run their own VPS servers (DigitalOcean, Hetzner, Vultr, AWS, etc.) and host several sites or apps.
-- One account can manage many servers. Teams with roles come after the first version.
+- One account can manage many servers, and since milestone 5 share them with a team: an owner, admins, developers and viewers, each optionally limited to some servers.
 
 ## 3. How the pieces fit together
 
@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is done: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts, then the server tools: a per-server root tools switch, cron jobs, the firewall (UFW), users and SSH keys, a file manager and a database browser.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is done: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts, then the server tools: a per-server root tools switch, cron jobs, the firewall (UFW), users and SSH keys, a file manager and a database browser. Milestone 5 is done: two-factor login, teams and an audit log; app hosting beyond PHP with workers and one-click installs; GitLab, Bitbucket and four cloud providers; and Debian. What in it was never tried against the real outside service is listed at the end of its section.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -98,14 +98,38 @@ Server tools (done, December 2026):
 - File manager (browse, upload, download, edit, permissions)
 - Database browser (tables, rows, row edits, SQL)
 
+### Milestone 5: Teams, apps and integrations (done, December 2026)
+Security and teams:
+- Audit log of every change, login and failed login
+- Two-factor login: authenticator app with recovery codes, emailed codes, passkeys
+- Teams: owner, admin, developer and viewer, invited by email or link; members can be limited to chosen servers; the owner can require two-factor for everyone
+
+App hosting:
+- Workers: long-running commands of a site kept going by Supervisor
+- Site types: PHP, static, Node.js and Python; apps run as a process on a port of their own behind Nginx
+- One-click installs: WordPress; Laravel, Symfony and CodeIgniter; Next.js, Nest.js and Nuxt; Django, Flask and FastAPI; a static starter page
+
+Integrations:
+- Deploys from gitlab.com, bitbucket.org and self-hosted GitLab, with deploy keys and each host's webhooks
+- gitlab.com and Bitbucket connected by OAuth: pick a repository, and Keel adds the deploy key and webhook
+- Servers created at DigitalOcean, Hetzner Cloud, Vultr and AWS EC2, linking themselves on first boot
+
+Systems:
+- Debian 12 and 13 beside Ubuntu 22.04 and 24.04
+
+Built and tested, but not yet tried against the real service, because that needs accounts, keys or money Keel's development did not have:
+- The OAuth approval and the adding of keys and webhooks on gitlab.com and Bitbucket (Bitbucket's requests were also written without its documentation at hand)
+- Creating, first boot and destroying of a server at any of the four cloud providers
+- A webhook delivered by real GitLab or Bitbucket
+- The screens of this milestone from team server limits onward were not opened in a browser
+
 ### Later (not scheduled)
-- Teams, roles and audit log
-- Provision servers directly via cloud provider APIs (DigitalOcean, Hetzner, AWS)
-- GitLab / Bitbucket
-- Queue workers and daemons (Supervisor)
-- One-click apps (WordPress, Laravel, Node apps)
-- Two-factor login
-- Debian / other distro support
+- Debian systems for servers created at cloud providers
+- Self-hosted GitLab by OAuth; Gitea and Forgejo webhooks
+- Finishing WordPress's own setup from Keel (needs WP-CLI)
+- Passwordless login with passkeys
+- More than one team per person
+- A graceful PHP-FPM reload, so creating a site never drops another site's request in flight
 
 ## 5. Security basics
 
@@ -115,14 +139,18 @@ Server tools (done, December 2026):
 - Some secrets never reach the panel: a site's `.env` is read and saved on the server only, and deploy keys' private halves stay on the server. Job history never holds secrets; they are added only when a job is sent.
 - The agent runs only fixed, typed actions with values checked on both sides. Each site has its own system user, PHP-FPM pool and home folder; deploy scripts, git and `.env` access run as that user, never as root.
 - Config changes are tested before they take effect (`nginx -t`, `php-fpm --test`) and rolled back if rejected.
-- Webhooks are trusted only with a valid GitHub signature.
+- Webhooks are trusted only with a valid signature made with the site's secret (GitHub, Bitbucket) or, where the host sends the secret itself (GitLab), a constant-time match.
+- Two-factor login is per person and can be required for a whole team. Every change is in the audit log with who made it, never with request bodies.
+- A team member's role is checked per route from one table, and a member limited to some servers gets "not found" for everything on the others.
+- Credentials for outside services (cloud provider keys, OAuth application secrets and tokens) are encrypted at rest, used only by the panel, and never sent to a server or back to the browser.
+- SSH host keys are pinned for github.com, gitlab.com and bitbucket.org; for any other git host the owner confirms the fingerprints once.
 - Rate limits and lockout on login.
 
 ## 6. Repository layout
 
 ```
 control-portal/
-├── panel/     Go: API server, database migrations, job runner, GitHub App client
+├── panel/     Go: API server, database migrations, job runner, clients for GitHub, git hosts and cloud providers
 ├── agent/     Go: server agent (the installer script is served by the panel)
 ├── protocol/  Go: messages and validation shared by panel and agent
 ├── web/       React (plain JavaScript) + Tailwind (Vite) front end
@@ -173,3 +201,22 @@ Milestone 4 server tools (December 2026). Ariful chose the powerful options know
 27. **File manager**: one direct `files.op` job per operation. For a site it runs in `keel-agent fileop`, started as the site's user, so the operating system decides what it can reach (a planted symlink to `/root` is refused). Paths are checked to stay in the scope on both sides. Text files up to 1 MB open in the browser; uploads (up to 512 MB) and downloads go in 512 KiB chunks under the WebSocket limit. An upload is written to a hidden temporary file that replaces the target with its last chunk.
 28. **Database browser**: `db.query` runs SQL through the `mysql` client as database root, in one database Keel manages. The client runs with `--binary-mode` and `--local-infile=0`, because its own commands (`\!`, `system`) would run a shell as root and `LOAD DATA LOCAL` would read any file. The panel builds the SQL for browsing and row edits: names in backticks, values as hex literals. The SQL box runs any SQL, with a 30-second statement limit and results capped at 1000 rows per set, 16 KiB per value and 512 KiB in all.
 29. **History without secrets**: every server tool change is recorded in the job history. Records hold paths, key fingerprints, tables and operations, never file contents, full keys, row values or SQL text.
+
+Milestone 5 (December 2026). Ariful chose all four groups, in this order: security and teams, app hosting, integrations, Debian.
+
+30. **Audit log by middleware**: every non-GET `/api/` request is recorded with who, the account, the route pattern, the ids in the path, the status, the address and the browser. Bodies are never recorded, since they hold secrets. Logins, failed logins and two-factor events are added by hand; jobs carry who started them.
+31. **Two-factor login** is per person. A password login for someone with a second factor gets a pending session that can do one thing: finish the second step, within ten minutes and five tries. Methods are an authenticator app (RFC 6238 on the standard library, the secret sealed), codes by email through the account's SMTP settings, and passkeys (`go-webauthn/webauthn` v0.15.0) as a second factor, which need HTTPS at a domain name. Recovery codes come with the first method and go with the last.
+32. **A team is its owner's account**: owned rows already carried `user_id`, so members got their own login and a `team_members` row, and handlers scope by the acting account. One owner per team; the panel still takes one sign-up, and everyone else joins by invite.
+33. **Fixed roles**, checked per route from one table (`routeCaps`): viewers read; developers work on sites, deploys, databases, site files, backups and site cron; admins do everything but manage members; the owner manages members and can require two-factor. A member can be limited to chosen servers, checked for every route with a server, site, database, backup, cron job or worker in its path; anything elsewhere answers 404.
+34. **Workers follow the cron pattern**: the panel's rows are the truth and each change rewrites the site's whole Supervisor file, committed only if the server applied it. The command lives in a root-owned script, so Supervisor's file holds only names and numbers Keel checked. A stopped worker is left out of the file.
+35. **Site types, not one recipe per framework**: `php`, `static`, `node`, `python`, fixed when the site is created. Node.js and Python sites are apps: the panel gives each the lowest free port from 20000 on its server, and Nginx passes requests to `127.0.0.1:<port>`, WebSockets included. An app with no web directory has no `root` in its Nginx config, so its source can't be fetched.
+36. **An app's web process is a worker** of kind `app`, one per site and one process, so it shares the workers' state, output, restart and stop. Only it gets `PORT`. A deploy restarts it after the deploy script.
+37. **Python sites get their own environment** outside the site folder (`/home/<user>/venv`), so deploys, backups and restores of the code leave it alone. It is first on `PATH` for the app, workers and deploys.
+38. **One-click installs are a queued chain**: create the site, then for apps that need one a database and its user, then `site.install`. The install is sent only if the database user was set up, and gets the password then; it is never stored with the job or logged. The agent installs only into a site that still has just Keel's placeholder page, and everything from the internet is unpacked and run as the site's user. WordPress is checked against its published checksum.
+39. **Frameworks come from their own generators** at install time (`composer create-project`, `create-next-app`, the Nest CLI, Nuxt's template), so they are current, and can break when upstream changes a flag or a prompt. Django, Flask, FastAPI and the static page use small templates in the agent. Django is set up for a public server: debug off, the site's names allowed, static files collected where Nginx serves them.
+40. **Git hosts**: a repository is `git@host:path` or `https://host/path`. gitlab.com and bitbucket.org have their SSH keys pinned in the agent beside GitHub's, checked against the fingerprints each publishes. Any other host is taken to be a self-hosted GitLab: the panel asks the server to scan its host keys, the owner compares the fingerprints and confirms once, and the confirmed lines travel with each deploy.
+41. **OAuth with the account's own application**: Keel has no central OAuth application, since it is self-hosted. The account registers one at gitlab.com or Bitbucket and gives Keel its id and secret. The connection only lists repositories and adds a site's deploy key and webhook; deploys still use the site's key, and the tokens never go to a server.
+42. **Cloud providers behind one interface** (check, options, create, get, destroy). The panel makes the server row and install token first, checks the request against what the provider offers at that moment, and creates the machine with cloud-init user data that runs the install command. A failed create leaves nothing behind in Keel. Destroying a machine is separate from removing the server from Keel, takes the server's name typed out, and keeps the server in Keel if the provider refuses.
+43. **AWS without the SDK**: EC2's Query API signed with Signature Version 4 on the standard library, tested against a signature AWS publishes. Servers go into the region's default VPC with a security group Keel makes once per region, open for SSH and the web.
+44. **Debian by the same recipes**: packages.sury.org, NodeSource and the distributions' own packages have the same names on both, so there are no Debian branches. The differences are data: the agent reports the distribution, MySQL is refused on Debian in favour of MariaDB, and the first cron job installs cron where an image lacks it. The install script refuses any system but the four supported.
+45. **Tested where it could be, and said where not**: everything that needs only a server was run on Ubuntu 22.04, and the Debian step on Debian 12 and 13. Outside services were tested against stand-ins that check what Keel sends, against real public repositories and listings where those exist, and with made-up credentials to confirm addresses and error shapes. What is left untried is listed under milestone 5.
