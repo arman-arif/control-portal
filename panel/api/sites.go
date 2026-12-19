@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -161,8 +162,16 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	if in.PHPVersion != nil {
 		p.PHPVersion = *in.PHPVersion
 	}
-	if slices.Contains(protocol.Installs, in.Install) {
-		p.WebDir = protocol.InstallWebDir(in.Install) // where the app keeps its front controller
+	if in.Install != "" {
+		if !slices.Contains(protocol.Installs, in.Install) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("install must be one of %v", protocol.Installs))
+			return
+		}
+		if p.Kind() != protocol.InstallSiteType(in.Install) {
+			writeError(w, http.StatusBadRequest, in.Install+" needs a "+protocol.InstallSiteType(in.Install)+" site")
+			return
+		}
+		p.WebDir = protocol.InstallWebDir(in.Install) // where the app keeps its public files
 	}
 	p.SystemUser = protocol.SystemUserBase(p.Domain)
 	if err := p.Validate(); err != nil {
