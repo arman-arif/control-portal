@@ -55,7 +55,7 @@ func (a *API) effectivePassword(ctx context.Context, userID int64, in smtpInput)
 }
 
 func (a *API) handleGetSMTP(w http.ResponseWriter, r *http.Request) {
-	m, err := a.store.GetSMTP(r.Context(), userFrom(r).ID)
+	m, err := a.store.GetSMTP(r.Context(), accountID(r))
 	if isNotFound(err) {
 		writeJSON(w, http.StatusOK, nil)
 		return
@@ -71,7 +71,7 @@ func (a *API) handleSaveSMTP(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	password, err := a.effectivePassword(ctx, userID, in)
 	if err != nil {
 		internalError(w, err)
@@ -111,7 +111,7 @@ func (a *API) handleSaveSMTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteSMTP(w http.ResponseWriter, r *http.Request) {
-	if err := a.store.DeleteSMTP(r.Context(), userFrom(r).ID); err != nil {
+	if err := a.store.DeleteSMTP(r.Context(), accountID(r)); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -124,8 +124,8 @@ func (a *API) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, user := r.Context(), userFrom(r)
-	password, err := a.effectivePassword(ctx, user.ID, in)
+	ctx, user, account := r.Context(), userFrom(r), accountID(r)
+	password, err := a.effectivePassword(ctx, account, in)
 	if err != nil {
 		internalError(w, err)
 		return

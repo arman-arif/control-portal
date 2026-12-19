@@ -49,12 +49,12 @@ func (a *API) handleListDatabases(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	dbs, err := a.store.ListDatabases(r.Context(), userFrom(r).ID, sv.ID)
+	dbs, err := a.store.ListDatabases(r.Context(), accountID(r), sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	users, err := a.store.ListDBUsers(r.Context(), userFrom(r).ID, sv.ID)
+	users, err := a.store.ListDBUsers(r.Context(), accountID(r), sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -84,7 +84,7 @@ func (a *API) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 	if !a.checkDatabaseServer(w, sv) {
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	db, err := a.store.CreateDatabase(r.Context(), userID, sv.ID, name)
 	if errors.Is(err, store.ErrNameTaken) {
 		writeError(w, http.StatusConflict, "this server already has a database named "+name)
@@ -115,7 +115,7 @@ func (a *API) databaseFromPath(w http.ResponseWriter, r *http.Request) (store.Da
 		writeError(w, http.StatusNotFound, "database not found")
 		return store.Database{}, false
 	}
-	db, err := a.store.GetDatabase(r.Context(), userFrom(r).ID, id)
+	db, err := a.store.GetDatabase(r.Context(), accountID(r), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "database not found")
 		return db, false
@@ -131,7 +131,7 @@ func (a *API) handleDeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	if err := a.store.SetDatabaseStatus(r.Context(), userID, db.ID, store.DBDeleting); err != nil {
 		internalError(w, err)
 		return
@@ -147,7 +147,7 @@ func (a *API) handleDeleteDatabase(w http.ResponseWriter, r *http.Request) {
 // createDBUser stores a user with a new password and queues its creation. A
 // non-zero status means it failed, with msg to show.
 func (a *API) createDBUser(r *http.Request, sv store.Server, name string, databaseIDs []int64) (store.DBUser, string, int, string) {
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	ids, names, err := a.store.ServerDatabaseIDs(r.Context(), userID, sv.ID, databaseIDs)
 	if err != nil {
 		log.Printf("internal error: %v", err)
@@ -207,7 +207,7 @@ func (a *API) dbUserFromPath(w http.ResponseWriter, r *http.Request) (store.DBUs
 		writeError(w, http.StatusNotFound, "database user not found")
 		return store.DBUser{}, false
 	}
-	u, err := a.store.GetDBUser(r.Context(), userFrom(r).ID, id)
+	u, err := a.store.GetDBUser(r.Context(), accountID(r), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "database user not found")
 		return u, false
@@ -234,7 +234,7 @@ func (a *API) handleSetDBUserDatabases(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	ids, names, err := a.store.ServerDatabaseIDs(r.Context(), userID, u.ServerID, in.DatabaseIDs)
 	if err != nil {
 		internalError(w, err)
@@ -295,7 +295,7 @@ func (a *API) handleResetDBPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this user is being deleted")
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	password := newDBPassword()
 	if err := a.store.SetDBUserPassword(r.Context(), userID, u.ID, a.cfg.Secrets.Seal([]byte(password))); err != nil {
 		internalError(w, err)
@@ -315,7 +315,7 @@ func (a *API) handleDeleteDBUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	if err := a.store.SetDBUserStatus(r.Context(), userID, u.ID, store.DBDeleting); err != nil {
 		internalError(w, err)
 		return

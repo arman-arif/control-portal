@@ -379,7 +379,7 @@ func (a *API) recordDBChange(r *http.Request, db store.Database, params map[stri
 	if err != nil {
 		msg = err.Error()
 	}
-	if rerr := a.store.RecordJob(r.Context(), userFrom(r).ID, db.ServerID, store.DatabaseRef(db.ID), protocol.ActionDBQuery, mustJSON(params), err == nil, msg); rerr != nil {
+	if rerr := a.store.RecordJob(r.Context(), accountID(r), db.ServerID, store.DatabaseRef(db.ID), protocol.ActionDBQuery, mustJSON(params), err == nil, msg); rerr != nil {
 		log.Printf("recording database change on server %d: %v", db.ServerID, rerr)
 	}
 }

@@ -88,7 +88,7 @@ func (a *API) handleWriteEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The history shows that .env changed, never what it holds.
-	if err := a.store.RecordJob(r.Context(), userFrom(r).ID, site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteEnvWrite,
+	if err := a.store.RecordJob(r.Context(), accountID(r), site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteEnvWrite,
 		json.RawMessage(`{"redacted":true,"domain":`+string(mustJSON(site.Domain))+`}`), res.OK, res.Error); err != nil {
 		log.Printf("recording .env change of site %d: %v", site.ID, err)
 	}

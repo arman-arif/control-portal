@@ -38,8 +38,16 @@ func hashToken(tok string) []byte {
 
 type ctxKey struct{}
 
+// userFrom is the person making the request.
 func userFrom(r *http.Request) store.User {
 	return r.Context().Value(ctxKey{}).(store.User)
+}
+
+// accountID is the account the request works on: the owner's user id, the
+// person's own or their team's. Servers, sites and everything else are
+// owned by it.
+func accountID(r *http.Request) int64 {
+	return userFrom(r).AccountID
 }
 
 func (a *API) requireUser(next http.HandlerFunc) http.Handler {
@@ -58,7 +66,11 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 			return
 		}
 		r = setAuditActor(r, u, "")
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
+		if !a.allow(w, r, routeCap(r)) {
+			return
+		}
+		next(w, r)
 	})
 }
 
@@ -231,7 +243,7 @@ func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, userFrom(r))
+	writeJSON(w, http.StatusOK, a.me(r))
 }
 
 // rateLimiter allows a fixed number of failures per key within a window.

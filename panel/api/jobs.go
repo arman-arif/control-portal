@@ -13,7 +13,7 @@ import (
 const maxLogResponse = 256 << 10
 
 func (a *API) enqueue(w http.ResponseWriter, r *http.Request, serverID int64, action string, params any) {
-	job, err := a.jobs.Enqueue(r.Context(), userFrom(r).ID, serverID, store.JobRef{}, action, params)
+	job, err := a.jobs.Enqueue(r.Context(), accountID(r), serverID, store.JobRef{}, action, params)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -65,7 +65,7 @@ func (a *API) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	jobs, err := a.store.ListJobs(r.Context(), userFrom(r).ID, sv.ID, 50)
+	jobs, err := a.store.ListJobs(r.Context(), accountID(r), sv.ID, 50)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -80,7 +80,7 @@ func (a *API) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	job, err := a.store.GetJob(r.Context(), userFrom(r).ID, id)
+	job, err := a.store.GetJob(r.Context(), accountID(r), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "job not found")
 		return

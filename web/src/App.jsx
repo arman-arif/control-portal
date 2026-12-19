@@ -10,9 +10,15 @@ import ServerDetail from './pages/ServerDetail.jsx'
 import SiteDetail from './pages/SiteDetail.jsx'
 import DatabaseBrowser from './pages/DatabaseBrowser.jsx'
 import Settings from './pages/Settings.jsx'
+import InvitePage from './pages/InvitePage.jsx'
 
 const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
+
+// Roles, each able to do what the ones before it can.
+const roleRank = { viewer: 0, developer: 1, admin: 2, owner: 3 }
+// can reports whether the user's role is at least role.
+export const can = (user, role) => (roleRank[user?.role] ?? -1) >= roleRank[role]
 
 export default function App() {
   const [user, setUser] = useState(undefined) // undefined while loading, null when logged out
@@ -35,6 +41,7 @@ export default function App() {
   return (
     <AuthContext.Provider value={{ user, setUser }}>
       <Routes>
+        <Route path="/invite/:token" element={<InvitePage />} />
         {user ? (
           <Route element={<Layout />}>
             <Route path="/" element={<Navigate to="/servers" replace />} />

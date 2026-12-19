@@ -32,7 +32,7 @@ func (a *API) handleCreateStaging(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if live.StagingOf != nil {
 		writeError(w, http.StatusConflict, "this is a staging copy already")
 		return
@@ -171,7 +171,7 @@ func (a *API) handleListStaging(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	copies, err := a.store.StagingSites(r.Context(), userFrom(r).ID, live.ID)
+	copies, err := a.store.StagingSites(r.Context(), accountID(r), live.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -200,7 +200,7 @@ func (a *API) handlePushStaging(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if staging.StagingOf == nil {
 		writeError(w, http.StatusBadRequest, "this site isn't a staging copy")
 		return

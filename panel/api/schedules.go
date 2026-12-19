@@ -206,7 +206,7 @@ func (a *API) handleGetSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := a.store.GetSchedule(r.Context(), userFrom(r).ID, siteID, dbID)
+	sc, err := a.store.GetSchedule(r.Context(), accountID(r), siteID, dbID)
 	v, err := a.viewSchedule(sc, err)
 	if err != nil {
 		internalError(w, err)
@@ -224,7 +224,7 @@ func (a *API) handleSetSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if in.Frequency == "off" {
 		if err := a.store.DeleteSchedule(ctx, userID, siteID, dbID); err != nil {
 			internalError(w, err)

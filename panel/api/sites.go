@@ -105,7 +105,7 @@ func (a *API) handleListSites(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sites, err := a.store.ListSites(r.Context(), userFrom(r).ID, sv.ID)
+	sites, err := a.store.ListSites(r.Context(), accountID(r), sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -144,7 +144,7 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	if !a.checkSiteFits(w, r, sv, p, 0) {
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	site, err := a.store.CreateSite(r.Context(), userID, store.NewSite{
 		ServerID: sv.ID, Domain: p.Domain, Aliases: p.Aliases, SystemUserBase: p.SystemUser, WebDir: p.WebDir, PHPVersion: p.PHPVersion,
 	})
@@ -171,7 +171,7 @@ func (a *API) siteFromPath(w http.ResponseWriter, r *http.Request) (store.Site, 
 		writeError(w, http.StatusNotFound, "site not found")
 		return store.Site{}, false
 	}
-	site, err := a.store.GetSite(r.Context(), userFrom(r).ID, id)
+	site, err := a.store.GetSite(r.Context(), accountID(r), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "site not found")
 		return site, false
@@ -187,7 +187,7 @@ func (a *API) handleGetSite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	jobs, err := a.store.ListSiteJobs(r.Context(), userFrom(r).ID, site.ID, 20)
+	jobs, err := a.store.ListSiteJobs(r.Context(), accountID(r), site.ID, 20)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -229,7 +229,7 @@ func (a *API) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sv, err := a.store.GetServer(r.Context(), userFrom(r).ID, site.ServerID)
+	sv, err := a.store.GetServer(r.Context(), accountID(r), site.ServerID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -237,12 +237,12 @@ func (a *API) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 	if !a.checkSiteFits(w, r, sv, p, site.ID) {
 		return
 	}
-	site, err = a.store.UpdateSite(r.Context(), userFrom(r).ID, site.ID, p.Aliases, p.WebDir, p.PHPVersion)
+	site, err = a.store.UpdateSite(r.Context(), accountID(r), site.ID, p.Aliases, p.WebDir, p.PHPVersion)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	job, err := a.jobs.Enqueue(r.Context(), userFrom(r).ID, site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteUpdate, a.siteParams(site))
+	job, err := a.jobs.Enqueue(r.Context(), accountID(r), site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteUpdate, a.siteParams(site))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -260,12 +260,12 @@ func (a *API) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
 	}
 	p := a.siteParams(site)
 	p.DeleteFiles = r.URL.Query().Get("delete_files") == "true"
-	site, err := a.store.SetSiteStatus(r.Context(), userFrom(r).ID, site.ID, store.SiteDeleting)
+	site, err := a.store.SetSiteStatus(r.Context(), accountID(r), site.ID, store.SiteDeleting)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	job, err := a.jobs.Enqueue(r.Context(), userFrom(r).ID, site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteDelete, p)
+	job, err := a.jobs.Enqueue(r.Context(), accountID(r), site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteDelete, p)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -305,12 +305,12 @@ func (a *API) handleIssueSSL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Certbot is not installed on this server; install it from the Stack tab")
 		return
 	}
-	site, err := a.store.StartSSL(r.Context(), userFrom(r).ID, site.ID, email)
+	site, err := a.store.StartSSL(r.Context(), accountID(r), site.ID, email)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	job, err := a.jobs.Enqueue(r.Context(), userFrom(r).ID, site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteSSLIssue, p)
+	job, err := a.jobs.Enqueue(r.Context(), accountID(r), site.ServerID, store.SiteRef(site.ID), protocol.ActionSiteSSLIssue, p)
 	if err != nil {
 		internalError(w, err)
 		return

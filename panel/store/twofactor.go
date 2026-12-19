@@ -32,8 +32,8 @@ func (s *Store) PendingSessionAttempt(ctx context.Context, tokenHash []byte) (Pe
 	var p Pending
 	err := s.db.QueryRow(ctx, `UPDATE sessions s SET attempts = s.attempts + 1 FROM users u
 		WHERE s.token_hash=$1 AND s.pending AND s.expires_at > now() AND u.id = s.user_id
-		RETURNING u.id, u.email, u.created_at, s.attempts, s.email_code_hash, s.email_code_expires, s.webauthn_session`, tokenHash).
-		Scan(&p.User.ID, &p.User.Email, &p.User.CreatedAt, &p.Attempts, &p.EmailCodeHash, &p.EmailCodeExpires, &p.WebAuthnSession)
+		RETURNING `+userCols+`, s.attempts, s.email_code_hash, s.email_code_expires, s.webauthn_session`, tokenHash).
+		Scan(append(p.User.dest(), &p.Attempts, &p.EmailCodeHash, &p.EmailCodeExpires, &p.WebAuthnSession)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -51,7 +51,7 @@ func (s *Store) SetPendingEmailCode(ctx context.Context, tokenHash, codeHash []b
 			email_code_sent_at=now(), email_codes_sent = s.email_codes_sent + 1
 		FROM users u WHERE s.token_hash=$1 AND s.pending AND s.expires_at > now() AND u.id = s.user_id AND u.email_2fa
 			AND s.email_codes_sent < 5 AND (s.email_code_sent_at IS NULL OR s.email_code_sent_at < now() - interval '30 seconds')
-		RETURNING u.id, u.email, u.created_at`, tokenHash, codeHash, expires).Scan(&u.ID, &u.Email, &u.CreatedAt)
+		RETURNING `+userCols, tokenHash, codeHash, expires).Scan(u.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.PendingSessionUser(ctx, tokenHash); err != nil {
 			return u, err
@@ -64,8 +64,8 @@ func (s *Store) SetPendingEmailCode(ctx context.Context, tokenHash, codeHash []b
 // PendingSessionUser returns the user of a pending session.
 func (s *Store) PendingSessionUser(ctx context.Context, tokenHash []byte) (User, error) {
 	var u User
-	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash=$1 AND s.pending AND s.expires_at > now()`, tokenHash).Scan(&u.ID, &u.Email, &u.CreatedAt)
+	err := s.db.QueryRow(ctx, `SELECT `+userCols+` FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash=$1 AND s.pending AND s.expires_at > now()`, tokenHash).Scan(u.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
