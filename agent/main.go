@@ -50,6 +50,9 @@ func main() {
 		cmdRepin(os.Args[2:])
 	case "version":
 		fmt.Println(version)
+	case "fileop":
+		// Internal: one file manager operation, run as a site's user.
+		cmdFileOp()
 	default:
 		usage()
 	}
@@ -314,6 +317,8 @@ func runSession(ctx context.Context, cfg config, client *http.Client) error {
 				res = runFirewallJob(ctx, job)
 			case protocol.IsUserAction(job.Action):
 				res = runUsersJob(ctx, job)
+			case job.Action == protocol.ActionFilesOp:
+				res = runFilesJob(ctx, job)
 			default:
 				res = runServiceJob(ctx, job)
 			}

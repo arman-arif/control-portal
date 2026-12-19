@@ -185,6 +185,13 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/servers/{id}/system-users/{name}/sudo", a.requireUser(a.handleSetServerUserSudo))
 	mux.Handle("POST /api/servers/{id}/system-users/{name}/keys", a.requireUser(a.handleAddSSHKey))
 	mux.Handle("DELETE /api/servers/{id}/system-users/{name}/keys", a.requireUser(a.handleRemoveSSHKey))
+	// File manager: ?site_id= or ?root=1 picks the scope, ?path= the file.
+	mux.Handle("GET /api/servers/{id}/files", a.requireUser(a.handleListFiles))
+	mux.Handle("GET /api/servers/{id}/files/content", a.requireUser(a.handleReadFile))
+	mux.Handle("PUT /api/servers/{id}/files/content", a.requireUser(a.handleWriteFile))
+	mux.Handle("GET /api/servers/{id}/files/download", a.requireUser(a.handleDownloadFile))
+	mux.Handle("POST /api/servers/{id}/files/upload", a.requireUser(a.handleUploadFile))
+	mux.Handle("POST /api/servers/{id}/files/op", a.requireUser(a.handleFileOp))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 
