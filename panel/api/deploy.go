@@ -163,6 +163,13 @@ func (a *API) startDeploy(ctx context.Context, site store.Site, trigger, sha, me
 		return store.Deployment{}, http.StatusConflict, "this site is being deleted"
 	}
 	p := a.deployParams(site)
+	// A running app is restarted once the new code is in place.
+	if app, err := a.store.AppWorker(ctx, site.ID); err == nil && app.Enabled {
+		p.RestartWorker = app.ID
+	} else if err != nil && !isNotFound(err) {
+		log.Printf("internal error: %v", err)
+		return store.Deployment{}, http.StatusInternalServerError, "internal error"
+	}
 	if err := p.Validate(); err != nil {
 		return store.Deployment{}, http.StatusConflict, err.Error()
 	}

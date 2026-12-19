@@ -196,3 +196,43 @@ someone-elses                                  RUNNING   pid 9, uptime 1 day
 		t.Errorf("without Supervisor: %+v", res)
 	}
 }
+
+func TestAppProcess(t *testing.T) {
+	site := protocol.Site{Domain: "app.example.com", SystemUser: "k_app", Type: protocol.SiteNode, Port: 20007}
+	app := string(workerScript(site, protocol.Worker{ID: 7, Command: "npm start", Processes: 1, StopWait: 10, App: true}))
+	for _, want := range []string{"export PORT='20007'", "export HOST='127.0.0.1'", "export NODE_ENV='production'", "export KEEL_PORT='20007'", "\nnpm start\n"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app script misses %q:\n%s", want, app)
+		}
+	}
+	// Another worker of the same site must not take the app's port.
+	plain := string(workerScript(site, protocol.Worker{ID: 8, Command: "node queue.js", Processes: 1, StopWait: 10}))
+	if strings.Contains(plain, "export PORT=") || strings.Contains(plain, "NODE_ENV") {
+		t.Errorf("worker script:\n%s", plain)
+	}
+	site.Type = protocol.SitePython
+	if py := string(workerScript(site, protocol.Worker{ID: 7, Command: "gunicorn app:app", Processes: 1, StopWait: 10, App: true})); strings.Contains(py, "NODE_ENV") || !strings.Contains(py, "export PORT='20007'") {
+		t.Errorf("python app script:\n%s", py)
+	}
+
+	// After a deploy the app is restarted; one Supervisor doesn't have is skipped.
+	f, _ := useFakeSupervisor(t)
+	var out strings.Builder
+	f.replies["restart keel-k_app-7:*"] = "keel-k_app-7:keel-k_app-7_00: stopped\nkeel-k_app-7:keel-k_app-7_00: started\n"
+	if err := restartAfterDeploy(context.Background(), &out, site, 7); err != nil || !strings.Contains(out.String(), "started") {
+		t.Fatalf("restart: %v, %q", err, out.String())
+	}
+	f.replies["restart keel-k_app-7:*"] = "keel-k_app-7: ERROR (no such group)\n"
+	if err := restartAfterDeploy(context.Background(), &out, site, 7); err != nil {
+		t.Fatalf("an app that is gone: %v", err)
+	}
+	f.replies["restart keel-k_app-7:*"] = "keel-k_app-7:keel-k_app-7_00: ERROR (spawn error)\n"
+	if err := restartAfterDeploy(context.Background(), &out, site, 7); err == nil || !strings.Contains(err.Error(), "did not restart") {
+		t.Fatalf("spawn error: %v", err)
+	}
+	haveSupervisor = func() bool { return false }
+	calls := len(f.calls)
+	if err := restartAfterDeploy(context.Background(), &out, site, 7); err != nil || len(f.calls) != calls {
+		t.Fatalf("without Supervisor: %v, calls %q", err, f.calls)
+	}
+}

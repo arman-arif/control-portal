@@ -101,6 +101,29 @@ func TestSiteTypes(t *testing.T) {
 	}
 }
 
+func TestAppProcessRules(t *testing.T) {
+	app := Site{Domain: "app.example.com", SystemUser: "k_app", Type: SiteNode, Port: AppPortMin}
+	php := Site{Domain: "example.com", SystemUser: "k_example_com", PHPVersion: "8.3"}
+	w := func(id int64, app bool, n int) Worker {
+		return Worker{ID: id, Command: "npm start", Processes: n, StopWait: 10, App: app}
+	}
+	if err := (WorkerSync{Site: app, Workers: []Worker{w(1, true, 1), w(2, false, 4)}}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]WorkerSync{
+		"two apps":        {Site: app, Workers: []Worker{w(1, true, 1), w(2, true, 1)}},
+		"two processes":   {Site: app, Workers: []Worker{w(1, true, 2)}},
+		"app on PHP site": {Site: php, Workers: []Worker{w(1, true, 1)}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if !strings.Contains(DefaultDeployScript(SiteNode), "npm ci") {
+		t.Fatal("the Node.js deploy script doesn't install packages")
+	}
+}
+
 func TestSitePaths(t *testing.T) {
 	s := Site{Domain: "example.com", SystemUser: "k_example_com", WebDir: "public"}
 	if s.Dir() != "/home/k_example_com/example.com" || s.Root() != "/home/k_example_com/example.com/public" {

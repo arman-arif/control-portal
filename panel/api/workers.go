@@ -20,6 +20,8 @@ import (
 // is committed only once the agent has applied it.
 
 type workerInput struct {
+	// Kind is read on create only: "app" makes the site's web process.
+	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Command   string `json:"command"`
 	Directory string `json:"directory"`
@@ -28,8 +30,16 @@ type workerInput struct {
 	Enabled   *bool  `json:"enabled"`
 }
 
-func (in *workerInput) validate() error {
+func (in *workerInput) validate(kind string) error {
 	in.Name = strings.TrimSpace(in.Name)
+	if kind == store.WorkerApp {
+		if in.Processes > 1 {
+			return errors.New("an app is one process: it has one port to listen on")
+		}
+		if in.Name == "" {
+			in.Name = "App"
+		}
+	}
 	in.Directory = strings.Trim(strings.TrimSpace(in.Directory), "/")
 	if in.Processes == 0 {
 		in.Processes = 1
@@ -44,7 +54,7 @@ func (in *workerInput) validate() error {
 }
 
 func (in workerInput) worker(id int64) store.Worker {
-	return store.Worker{ID: id, Name: in.Name, Command: in.Command, Directory: in.Directory, Processes: in.Processes,
+	return store.Worker{ID: id, Kind: in.Kind, Name: in.Name, Command: in.Command, Directory: in.Directory, Processes: in.Processes,
 		StopWait: in.StopWait, Enabled: in.Enabled == nil || *in.Enabled}
 }
 
@@ -69,7 +79,8 @@ func (a *API) syncWorkers(ctx context.Context, c store.WorkerTx, site store.Site
 	}
 	p := protocol.WorkerSync{Site: a.siteParams(site), Workers: make([]protocol.Worker, len(workers))}
 	for i, w := range workers {
-		p.Workers[i] = protocol.Worker{ID: w.ID, Command: w.Command, Directory: w.Directory, Processes: w.Processes, StopWait: w.StopWait}
+		p.Workers[i] = protocol.Worker{ID: w.ID, Command: w.Command, Directory: w.Directory, Processes: w.Processes, StopWait: w.StopWait,
+			App: w.Kind == store.WorkerApp}
 	}
 	if err := p.Validate(); err != nil {
 		return &apiError{http.StatusBadRequest, err.Error()}
@@ -138,7 +149,20 @@ func (a *API) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := in.validate(); err != nil {
+	switch in.Kind {
+	case "":
+		in.Kind = store.WorkerPlain
+	case store.WorkerPlain:
+	case store.WorkerApp:
+		if !protocol.IsAppType(site.Type) {
+			writeError(w, http.StatusBadRequest, "only a Node.js or Python site has an app process")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "kind is worker or app")
+		return
+	}
+	if err := in.validate(in.Kind); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -155,7 +179,9 @@ func (a *API) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			return &apiError{http.StatusConflict, fmt.Sprintf("a site can have at most %d workers", protocol.MaxWorkers)}
 		}
 		var err error
-		if made, err = c.Create(ctx, accountID(r), site.ServerID, in.worker(0)); err != nil {
+		if made, err = c.Create(ctx, accountID(r), site.ServerID, in.worker(0)); errors.Is(err, store.ErrAppExists) {
+			return &apiError{http.StatusConflict, "this site already has its app process; edit that one"}
+		} else if err != nil {
 			return err
 		}
 		if !made.Enabled {
@@ -202,7 +228,7 @@ func (a *API) handleUpdateWorker(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := in.validate(); err != nil {
+	if err := in.validate(wk.Kind); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

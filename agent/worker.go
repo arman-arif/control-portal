@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,12 +69,25 @@ func workerScript(s protocol.Site, w protocol.Worker) []byte {
 	for _, kv := range append([]string{
 		"HOME=" + s.HomeDir(), "USER=" + s.SystemUser, "LOGNAME=" + s.SystemUser,
 		"PATH=" + sitePath(s), "LANG=C.UTF-8",
-	}, siteVars(s)...) {
+	}, append(siteVars(s), appVars(s, w)...)...) {
 		k, v, _ := strings.Cut(kv, "=")
 		fmt.Fprintf(&b, "export %s='%s'\n", k, v)
 	}
 	fmt.Fprintf(&b, "cd '%s' || exit 1\n%s\n", w.Dir(s), w.Command)
 	return []byte(b.String())
+}
+
+// appVars tells the site's app process where to listen, in the names most
+// frameworks read.
+func appVars(s protocol.Site, w protocol.Worker) []string {
+	if !w.App {
+		return nil
+	}
+	vars := []string{"PORT=" + strconv.Itoa(s.Port), "HOST=127.0.0.1"}
+	if s.Kind() == protocol.SiteNode {
+		vars = append(vars, "NODE_ENV=production")
+	}
+	return vars
 }
 
 // workerConf renders the Supervisor file of a site's workers. The revision

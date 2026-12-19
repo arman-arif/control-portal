@@ -46,6 +46,9 @@ type Worker struct {
 	// StopWait is how many seconds a process gets to finish its work after
 	// being asked to stop, before it is killed.
 	StopWait int `json:"stop_wait"`
+	// App marks the site's web process: the one that answers on the site's
+	// port, which it gets as PORT. Only an app site has one, a single process.
+	App bool `json:"app,omitempty"`
 }
 
 var workerDir = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
@@ -107,9 +110,15 @@ func (s WorkerSync) Validate() error {
 		return fmt.Errorf("at most %d workers per site", MaxWorkers)
 	}
 	seen := map[int64]bool{}
+	apps := 0
 	for _, w := range s.Workers {
 		if err := w.Validate(); err != nil {
 			return err
+		}
+		if w.App {
+			if apps++; !s.Site.IsApp() || apps > 1 || w.Processes != 1 {
+				return errors.New("only an app site has an app process, and only one")
+			}
 		}
 		if seen[w.ID] {
 			return errors.New("a worker is listed twice")

@@ -68,7 +68,7 @@ export default function SiteDetail() {
           ['deployments', 'Deployments'],
           ['environment', 'Environment'],
           ['files', 'Files'],
-          ['workers', 'Workers'],
+          ['workers', isApp(site.type) ? 'App & workers' : 'Workers'],
           ['backups', 'Backups'],
         ].map(([id, label]) => (
           <button
@@ -111,8 +111,11 @@ export default function SiteDetail() {
                   <dd>
                     <span className="font-mono">127.0.0.1:{site.port}</span>
                     <span className="block text-xs text-slate-500">
-                      Your app must listen here; Nginx passes every request to it. Workers and the deploy script get the port as{' '}
-                      <code className="font-mono">$KEEL_PORT</code>.
+                      Nginx passes every request here. Set the app's start command on the{' '}
+                      <Link to={`/sites/${site.id}?tab=workers`} className="text-indigo-600 hover:underline">
+                        App &amp; workers
+                      </Link>{' '}
+                      tab; it gets the port as <code className="font-mono">$PORT</code>.
                     </span>
                   </dd>
                 </>

@@ -176,3 +176,124 @@ func TestWorkers(t *testing.T) {
 		t.Errorf("%d worker changes recorded, want 6", changes)
 	}
 }
+
+func TestAppProcess(t *testing.T) {
+	srv := newTestServer(t)
+	c := newClient(t, srv.URL)
+	c.do("POST", "/api/auth/signup", credentials{"owner@example.com", "password123"}, nil)
+	var created struct {
+		Server  serverView  `json:"server"`
+		Install installInfo `json:"install"`
+	}
+	c.do("POST", "/api/servers", map[string]string{"name": "Web 1"}, &created)
+	token := created.Install.Command[strings.LastIndex(created.Install.Command, " ")+1:]
+	_, secret := registerAgent(t, srv.URL, token)
+	agent := connectAgent(t, srv.URL, secret)
+	sites := fmt.Sprintf("/api/servers/%d/sites", created.Server.ID)
+	var app, php siteResponse
+	c.do("POST", sites, map[string]any{"domain": "app.example.com", "type": "node"}, &app)
+	c.do("POST", sites, map[string]any{"domain": "example.com", "php_version": "8.3"}, &php)
+	for range 2 {
+		jobID, _ := agent.readJob(t)
+		agent.send(t, protocol.TypeJobResult, jobID, protocol.JobResult{OK: true})
+	}
+	workersURL := fmt.Sprintf("/api/sites/%d/workers", app.Site.ID)
+	// synced answers the agent's next job, a worker.sync, and returns it.
+	synced := func(do func()) protocol.WorkerSync {
+		t.Helper()
+		got := make(chan protocol.Job, 1)
+		go func() {
+			id, job := agent.readJob(t)
+			got <- job
+			agent.send(t, protocol.TypeJobResult, id, protocol.JobResult{OK: true})
+		}()
+		do()
+		job := <-got
+		var p protocol.WorkerSync
+		if job.Action != protocol.ActionWorkerSync || json.Unmarshal(job.Params, &p) != nil {
+			t.Fatalf("agent got %+v", job)
+		}
+		return p
+	}
+
+	for name, bad := range map[string]map[string]any{
+		"unknown kind":  {"kind": "daemon", "name": "x", "command": "true"},
+		"two processes": {"kind": "app", "command": "npm start", "processes": 2},
+		"no command":    {"kind": "app"},
+	} {
+		if code := c.do("POST", workersURL, bad, nil); code != 400 {
+			t.Errorf("%s = %d", name, code)
+		}
+	}
+	if code := c.do("POST", fmt.Sprintf("/api/sites/%d/workers", php.Site.ID), map[string]any{"kind": "app", "command": "npm start"}, nil); code != 400 {
+		t.Fatalf("app process on a PHP site = %d", code)
+	}
+
+	// The app process needs no name, and is marked for the agent.
+	var proc store.Worker
+	p := synced(func() {
+		if code := c.do("POST", workersURL, map[string]any{"kind": "app", "command": "npm start"}, &proc); code != 201 {
+			t.Fatalf("create = %d", code)
+		}
+	})
+	if proc.Kind != store.WorkerApp || proc.Name != "App" || proc.Processes != 1 ||
+		len(p.Workers) != 1 || !p.Workers[0].App || p.Site.Port != protocol.AppPortMin || p.Site.Type != protocol.SiteNode {
+		t.Fatalf("app %+v, sync %+v", proc, p)
+	}
+	if code := c.do("POST", workersURL, map[string]any{"kind": "app", "command": "node server.js"}, nil); code != 409 {
+		t.Fatalf("second app process = %d", code)
+	}
+	// Other workers sit beside it, unmarked.
+	var queue store.Worker
+	p = synced(func() {
+		c.do("POST", workersURL, map[string]any{"name": "Queue", "command": "node queue.js", "processes": 2}, &queue)
+	})
+	if queue.Kind != store.WorkerPlain || len(p.Workers) != 2 || !p.Workers[0].App || p.Workers[1].App {
+		t.Fatalf("worker %+v, sync %+v", queue, p)
+	}
+	procURL := fmt.Sprintf("/api/workers/%d", proc.ID)
+	if code := c.do("PUT", procURL, map[string]any{"command": "npm start", "processes": 2}, nil); code != 400 {
+		t.Fatalf("two processes on update = %d", code)
+	}
+	// An edit can't turn it into a plain worker.
+	p = synced(func() {
+		if code := c.do("PUT", procURL, map[string]any{"kind": "worker", "name": "Web", "command": "node server.js"}, &proc); code != 200 {
+			t.Fatalf("update = %d", code)
+		}
+	})
+	if proc.Kind != store.WorkerApp || proc.Name != "Web" || !p.Workers[0].App || p.Workers[0].Command != "node server.js" {
+		t.Fatalf("app %+v, sync %+v", proc, p)
+	}
+
+	// A deploy restarts the app, unless it is stopped.
+	siteURL := fmt.Sprintf("/api/sites/%d", app.Site.ID)
+	var v siteView
+	if code := c.do("PUT", siteURL+"/repository", map[string]any{"repo_url": "https://github.com/acme/app", "branch": "main"}, &v); code != 200 {
+		t.Fatalf("repository = %d", code)
+	}
+	if !strings.Contains(v.DeployScript, "npm ci") || !v.DefaultDeployScript {
+		t.Fatalf("deploy script = %q", v.DeployScript)
+	}
+	deploy := func() protocol.Deploy {
+		t.Helper()
+		if code := c.do("POST", siteURL+"/deploy", nil, nil); code != 202 {
+			t.Fatalf("deploy = %d", code)
+		}
+		id, job := agent.readJob(t)
+		var d protocol.Deploy
+		if job.Action != protocol.ActionSiteDeploy || json.Unmarshal(job.Params, &d) != nil {
+			t.Fatalf("agent got %+v", job)
+		}
+		agent.send(t, protocol.TypeJobResult, id, protocol.JobResult{OK: true})
+		return d
+	}
+	if d := deploy(); d.RestartWorker != proc.ID {
+		t.Fatalf("deploy restarts %d, want %d", d.RestartWorker, proc.ID)
+	}
+	synced(func() {
+		c.do("PUT", procURL, map[string]any{"name": "Web", "command": "node server.js", "enabled": false}, nil)
+	})
+	if d := deploy(); d.RestartWorker != 0 {
+		t.Fatalf("deploy restarts a stopped app: %d", d.RestartWorker)
+	}
+}

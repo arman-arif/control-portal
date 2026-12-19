@@ -257,8 +257,8 @@ func TestSiteTypes(t *testing.T) {
 	token := created.Install.Command[strings.LastIndex(created.Install.Command, " ")+1:]
 	_, secret := registerAgent(t, srv.URL, token)
 	agent := connectAgent(t, srv.URL, secret)
-	// Nginx only: enough for every type but PHP.
-	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0"})
+	// No PHP: enough for every other type.
+	agent.send(t, protocol.TypeInventory, "", protocol.Inventory{Nginx: "1.24.0", NodeJS: "22.11.0"})
 	eventually(t, func() bool {
 		var snap struct{ Inventory *protocol.Inventory }
 		c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
