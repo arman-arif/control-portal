@@ -8,18 +8,19 @@ import (
 
 // Web stack components the agent can install.
 const (
-	ComponentNginx    = "nginx"
-	ComponentPHP      = "php"
-	ComponentMySQL    = "mysql"
-	ComponentMariaDB  = "mariadb"
-	ComponentRedis    = "redis"
-	ComponentNodeJS   = "nodejs"
-	ComponentCertbot  = "certbot"
-	ComponentComposer = "composer"
+	ComponentNginx      = "nginx"
+	ComponentPHP        = "php"
+	ComponentMySQL      = "mysql"
+	ComponentMariaDB    = "mariadb"
+	ComponentRedis      = "redis"
+	ComponentNodeJS     = "nodejs"
+	ComponentCertbot    = "certbot"
+	ComponentComposer   = "composer"
+	ComponentSupervisor = "supervisor"
 )
 
 // Components lists the installable components in display order.
-var Components = []string{ComponentNginx, ComponentPHP, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentNodeJS, ComponentCertbot, ComponentComposer}
+var Components = []string{ComponentNginx, ComponentPHP, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentNodeJS, ComponentCertbot, ComponentComposer, ComponentSupervisor}
 
 // PHPVersions are the PHP versions Keel installs, from packages.sury.org.
 var PHPVersions = []string{"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
@@ -43,7 +44,7 @@ func (p StackInstall) Validate() error {
 		versions = PHPVersions
 	case ComponentNodeJS:
 		versions = NodeVersions
-	case ComponentNginx, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentCertbot, ComponentComposer:
+	case ComponentNginx, ComponentMySQL, ComponentMariaDB, ComponentRedis, ComponentCertbot, ComponentComposer, ComponentSupervisor:
 		if p.Version != "" {
 			return fmt.Errorf("%s takes no version", p.Component)
 		}
@@ -68,6 +69,8 @@ type Inventory struct {
 	NodeJS   string   `json:"nodejs"`
 	Certbot  string   `json:"certbot"`
 	Composer string   `json:"composer"`
+	// Supervisor keeps sites' workers running.
+	Supervisor string `json:"supervisor"`
 	// Certificates are the certificates of Keel sites on the server.
 	Certificates []Certificate `json:"certificates"`
 }
@@ -92,7 +95,8 @@ func (inv Inventory) Clean() Inventory {
 	out := Inventory{
 		Nginx: version(inv.Nginx), MySQL: version(inv.MySQL), MariaDB: version(inv.MariaDB),
 		Redis: version(inv.Redis), NodeJS: version(inv.NodeJS), Certbot: version(inv.Certbot), Composer: version(inv.Composer),
-		PHP: []string{}, Certificates: []Certificate{},
+		Supervisor: version(inv.Supervisor),
+		PHP:        []string{}, Certificates: []Certificate{},
 	}
 	for _, c := range inv.Certificates {
 		if len(out.Certificates) == maxCertificates || ValidateDomain(c.Domain) != nil {

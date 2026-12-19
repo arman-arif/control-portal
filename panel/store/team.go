@@ -227,7 +227,7 @@ func (s *Store) MemberServers(ctx context.Context, userID int64) (map[int64]bool
 // name they have in routes.
 var ResourceTables = map[string]string{
 	"sites": "sites", "databases": "databases", "database-users": "database_users",
-	"backups": "backups", "cron": "cron_jobs", "jobs": "jobs",
+	"backups": "backups", "cron": "cron_jobs", "jobs": "jobs", "workers": "workers",
 }
 
 // ResourceServer returns the server a site, database, database user,

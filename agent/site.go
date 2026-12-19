@@ -213,6 +213,7 @@ func siteDeleteSteps(s protocol.Site) []step {
 		{title: "remove the Nginx config", fn: func(ctx context.Context, out io.Writer) error { return removeVhost(ctx, out, s) }},
 		{title: "remove the PHP-FPM pool", fn: func(ctx context.Context, out io.Writer) error { return removePools(ctx, out, s.Domain, "") }},
 		{title: "remove the cron jobs", fn: func(ctx context.Context, out io.Writer) error { return removeCronFile(s.SystemUser) }},
+		{title: "stop and remove the workers", fn: func(ctx context.Context, out io.Writer) error { return removeWorkers(ctx, out, s) }},
 	}
 	steps = append(steps, step{title: "delete the certificate", fn: func(ctx context.Context, out io.Writer) error { return deleteCert(ctx, out, s) }})
 	if s.DeleteFiles {

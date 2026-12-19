@@ -11,6 +11,7 @@ import { EnvTab } from '../components/EnvEditor.jsx'
 import { SiteBackupsTab } from '../components/Backups.jsx'
 import { StagingCard } from '../components/Staging.jsx'
 import { FileManager } from '../components/Files.jsx'
+import { WorkersTab } from '../components/Workers.jsx'
 import { timeAgo } from '../format.js'
 
 export default function SiteDetail() {
@@ -21,7 +22,7 @@ export default function SiteDetail() {
   const { data: stats } = usePolling(() => (site ? api.stats(site.server_id) : Promise.resolve(null)), 5000, site?.server_id)
   const [openJob, setOpenJob] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = ['deployments', 'environment', 'files', 'backups'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
+  const tab = ['deployments', 'environment', 'files', 'workers', 'backups'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
   // Once a delete has gone through, the site is gone: go back to its server.
   const [lastServer, setLastServer] = useState(null)
@@ -67,6 +68,7 @@ export default function SiteDetail() {
           ['deployments', 'Deployments'],
           ['environment', 'Environment'],
           ['files', 'Files'],
+          ['workers', 'Workers'],
           ['backups', 'Backups'],
         ].map(([id, label]) => (
           <button
@@ -88,6 +90,7 @@ export default function SiteDetail() {
       {tab === 'files' && server && (
         <FileManager serverId={site.server_id} scope={{ siteId: site.id }} online={server.online && !sitePending(site.status)} />
       )}
+      {tab === 'workers' && <WorkersTab site={site} online={!!server?.online && !sitePending(site.status)} />}
       {tab === 'backups' && <SiteBackupsTab site={site} online={!!server?.online} />}
       {tab === 'overview' && (
         <>

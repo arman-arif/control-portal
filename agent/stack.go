@@ -121,6 +121,8 @@ func otherRecipe(p protocol.StackInstall) []step {
 		return []step{aptUpdate(), aptInstall("certbot")}
 	case protocol.ComponentComposer:
 		return []step{aptUpdate(), aptInstall("composer")}
+	case protocol.ComponentSupervisor:
+		return []step{aptUpdate(), aptInstall("supervisor")}
 	}
 	return nil
 }
@@ -227,7 +229,7 @@ func commandResult(ctx context.Context, err error) protocol.JobResult {
 
 // inventoryPackages are the packages whose installed versions make up the
 // inventory. dpkg-query expands the pattern itself.
-var inventoryPackages = []string{"nginx", "mysql-server", "mariadb-server", "redis-server", "nodejs", "certbot", "composer", "php*-fpm"}
+var inventoryPackages = []string{"nginx", "mysql-server", "mariadb-server", "redis-server", "nodejs", "certbot", "composer", "supervisor", "php*-fpm"}
 
 // collectInventory asks dpkg which stack packages are installed.
 func collectInventory(ctx context.Context) (protocol.Inventory, error) {
@@ -270,6 +272,8 @@ func parseInventory(out string) protocol.Inventory {
 			inv.Certbot = version
 		case "composer":
 			inv.Composer = version
+		case "supervisor":
+			inv.Supervisor = version
 		default:
 			if v, ok := strings.CutPrefix(pkg, "php"); ok {
 				if v, ok := strings.CutSuffix(v, "-fpm"); ok {

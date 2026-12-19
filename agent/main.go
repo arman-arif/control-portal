@@ -317,6 +317,8 @@ func runSession(ctx context.Context, cfg config, client *http.Client) error {
 				res = runFirewallJob(ctx, job)
 			case protocol.IsUserAction(job.Action):
 				res = runUsersJob(ctx, job)
+			case protocol.IsWorkerAction(job.Action):
+				res = runWorkerJob(ctx, job)
 			case job.Action == protocol.ActionFilesOp:
 				res = runFilesJob(ctx, job)
 			case job.Action == protocol.ActionDBQuery:

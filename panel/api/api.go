@@ -228,6 +228,12 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("GET /api/servers/{id}/files/download", a.requireUser(a.handleDownloadFile))
 	mux.Handle("POST /api/servers/{id}/files/upload", a.requireUser(a.handleUploadFile))
 	mux.Handle("POST /api/servers/{id}/files/op", a.requireUser(a.handleFileOp))
+	mux.Handle("GET /api/sites/{id}/workers", a.requireUser(a.handleListWorkers))
+	mux.Handle("POST /api/sites/{id}/workers", a.requireUser(a.handleCreateWorker))
+	mux.Handle("PUT /api/workers/{id}", a.requireUser(a.handleUpdateWorker))
+	mux.Handle("DELETE /api/workers/{id}", a.requireUser(a.handleDeleteWorker))
+	mux.Handle("POST /api/workers/{id}/restart", a.requireUser(a.handleRestartWorker))
+	mux.Handle("GET /api/workers/{id}/log", a.requireUser(a.handleWorkerLog))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 
