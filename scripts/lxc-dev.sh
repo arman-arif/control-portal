@@ -3,6 +3,7 @@
 #   keel-db         Ubuntu 24.04 with PostgreSQL (databases keel and keel_test)
 #   keel-vps-noble  Ubuntu 24.04, a stand-in VPS to link to the panel
 #   keel-vps-jammy  Ubuntu 22.04, a stand-in VPS to link to the panel
+#   keel-vps-bookworm, keel-vps-trixie  Debian 12 and 13, likewise
 #   keel-pebble     Ubuntu 24.04 running Pebble, a test ACME server standing
 #                   in for Let's Encrypt (optional: `pebble` creates it)
 #   keel-s3         Ubuntu 24.04 running versitygw, an S3-compatible server
@@ -38,7 +39,7 @@ S3=keel-s3
 VERSITYGW_VERSION=1.12.0
 MAIL=keel-mail
 MAILPIT_VERSION=1.35.1
-VPSES=(keel-vps-noble:noble keel-vps-jammy:jammy)
+VPSES=(keel-vps-noble:noble keel-vps-jammy:jammy keel-vps-bookworm:bookworm keel-vps-trixie:trixie)
 BRIDGE=lxcbr0
 
 exists() { lxc-info -n "$1" >/dev/null 2>&1; }
@@ -57,8 +58,10 @@ ip_of() {
 
 ensure() { # name release
 	if ! exists "$1"; then
-		echo "keel: creating $1 (ubuntu $2)"
-		lxc-create -t download -n "$1" -- -d ubuntu -r "$2" -a amd64 >/dev/null
+		local distro=ubuntu
+		case "$2" in bookworm | trixie) distro=debian ;; esac
+		echo "keel: creating $1 ($distro $2)"
+		lxc-create -t download -n "$1" -- -d "$distro" -r "$2" -a amd64 >/dev/null
 	fi
 	running "$1" || lxc-unpriv-start -n "$1" >/dev/null
 	ip_of "$1" >/dev/null
@@ -247,7 +250,7 @@ cmd_reset() {
 
 cmd_link() { # name 'curl ... | sudo bash -s -- TOKEN'
 	[ $# -eq 2 ] || { echo "usage: $0 link NAME 'INSTALL COMMAND'" >&2; exit 2; }
-	lxc-attach -n "$1" -- bash -c "command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl >/dev/null; }; $2"
+	lxc-attach -n "$1" -- bash -c "command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null; }; command -v sudo >/dev/null || { apt-get update -qq && apt-get install -y -qq sudo >/dev/null; }; $2"
 }
 
 case "${1:-}" in

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/user"
@@ -19,6 +20,41 @@ func useCronDir(t *testing.T) string {
 	cronDir = t.TempDir()
 	t.Cleanup(func() { cronDir = old })
 	return cronDir
+}
+
+// The tests' machine may have no cron; the agent must not try to install it.
+func init() { haveCron = func() bool { return true } }
+
+func TestCronSyncInstallsCron(t *testing.T) {
+	oldDir, oldHave, oldInstall := cronDir, haveCron, installCron
+	t.Cleanup(func() { cronDir, haveCron, installCron = oldDir, oldHave, oldInstall })
+	cronDir = t.TempDir()
+	haveCron = func() bool { return false }
+	installs, fail := 0, false
+	installCron = func() (string, error) {
+		installs++
+		if fail {
+			return "E: Unable to locate package cron", errors.New("exit status 100")
+		}
+		return "", nil
+	}
+	one := protocol.CronSync{Entries: []protocol.CronEntry{{ID: 1, Schedule: "@hourly", Command: "true"}}}
+	if res := runCronSync(cronJob(t, one)); !res.OK || installs != 1 {
+		t.Fatalf("sync: %+v, installs %d", res, installs)
+	}
+	// Removing the last job needs no cron.
+	if res := runCronSync(cronJob(t, protocol.CronSync{})); !res.OK || installs != 1 {
+		t.Fatalf("empty sync: %+v, installs %d", res, installs)
+	}
+	// If it can't be installed, no file is left that would never run.
+	fail = true
+	res := runCronSync(cronJob(t, one))
+	if res.OK || !strings.Contains(res.Error, "Unable to locate package cron") {
+		t.Fatalf("failed install: %+v", res)
+	}
+	if left, _ := os.ReadDir(cronDir); len(left) != 0 {
+		t.Fatalf("a cron file was written without cron: %v", left)
+	}
 }
 
 func cronJob(t *testing.T, p protocol.CronSync) protocol.Job {

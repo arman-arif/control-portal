@@ -88,3 +88,45 @@ func TestInstallScriptRestartsAgent(t *testing.T) {
 		t.Fatal("the install script still uses enable --now, which leaves a running agent alone")
 	}
 }
+
+// The script stops on a system Keel has no package recipes for, before it
+// downloads or changes anything.
+func TestInstallScriptChecksTheSystem(t *testing.T) {
+	script := renderInstallScript(t, "")
+	start, end := strings.Index(script, "OS_RELEASE="), strings.Index(script, "case \"$(uname -m)\" in")
+	if start < 0 || end < start || strings.Index(script, "curl -fsSL \"$PANEL_URL/downloads") < end {
+		t.Fatal("the system check is missing, or comes after the download")
+	}
+	check := "set -euo pipefail\nfail() { echo \"keel: $*\" >&2; exit 1; }\n" + script[start:end] + "echo accepted\n"
+	run := func(osRelease string, env ...string) (string, error) {
+		file := filepath.Join(t.TempDir(), "os-release")
+		if err := os.WriteFile(file, []byte(osRelease), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-c", check)
+		cmd.Env = append(append(os.Environ(), "KEEL_OS_RELEASE="+file), env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, ok := range []string{
+		"ID=ubuntu\nVERSION_ID=\"22.04\"\n", "ID=ubuntu\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\n",
+		"PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nID=debian\nVERSION_ID=\"12\"\n", "ID=debian\nVERSION_ID=\"13\"\n",
+	} {
+		if out, err := run(ok); err != nil || strings.TrimSpace(out) != "accepted" {
+			t.Errorf("%q: %v: %s", ok, err, out)
+		}
+	}
+	for _, bad := range []string{
+		"ID=ubuntu\nVERSION_ID=\"20.04\"\n", "ID=debian\nVERSION_ID=\"11\"\n", "ID=\"rocky\"\nVERSION_ID=\"9.4\"\n",
+		"ID=debian\n", "",
+	} {
+		out, err := run(bad)
+		if err == nil || !strings.Contains(out, "Keel manages Ubuntu 22.04 and 24.04 and Debian 12 and 13") {
+			t.Errorf("%q was accepted: %s", bad, out)
+		}
+		// Whoever knows better can go on.
+		if out, err := run(bad, "KEEL_ANY_OS=1"); err != nil || !strings.HasSuffix(strings.TrimSpace(out), "accepted") {
+			t.Errorf("%q with KEEL_ANY_OS=1: %v: %s", bad, err, out)
+		}
+	}
+}

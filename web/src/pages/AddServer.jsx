@@ -75,7 +75,7 @@ export default function AddServer() {
               </>
             ) : (
               <p className="text-sm text-slate-500">
-                Use a fresh Ubuntu 22.04 or 24.04 server. You will get a command to run on it next.
+                Use a fresh Ubuntu 22.04 or 24.04, or Debian 12 or 13, server. You will get a command to run on it next.
               </p>
             )}
             <ErrorNote>{error}</ErrorNote>

@@ -248,6 +248,7 @@ func collectInventory(ctx context.Context) (protocol.Inventory, error) {
 		return protocol.Inventory{}, fmt.Errorf("dpkg-query: %w", err)
 	}
 	inv := parseInventory(string(out))
+	inv.OS = osReleaseValue("ID")
 	inv.Certificates = readCertificates(rooted("/etc/letsencrypt/live"))
 	return inv.Clean(), nil
 }

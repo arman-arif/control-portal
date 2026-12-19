@@ -234,6 +234,9 @@ func workerSync(ctx context.Context, p protocol.WorkerSync) protocol.JobResult {
 	if _, err := lookupUser(s.SystemUser); err != nil {
 		return protocol.JobResult{Error: "user " + s.SystemUser + " does not exist; is the site set up?"}
 	}
+	if err := ensureStateDir(); err != nil {
+		return protocol.JobResult{Error: err.Error()}
+	}
 	if err := os.MkdirAll(rooted(workerLogDir), 0o750); err != nil {
 		return protocol.JobResult{Error: err.Error()}
 	}

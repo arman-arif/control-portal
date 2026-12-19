@@ -26,6 +26,7 @@ const isActive = (status) => status === 'queued' || status === 'running'
 
 // Same rules as protocol.StackConflict, so the buttons match what the panel allows.
 function conflict(id, version, inv) {
+  if (id === 'mysql' && inv.os === 'debian') return 'Not packaged for Debian; use MariaDB'
   if (id === 'mysql' && inv.mariadb) return 'MariaDB is installed'
   if (id === 'mariadb' && inv.mysql) return 'MySQL is installed'
   if (id === 'nodejs' && inv.nodejs && inv.nodejs.split('.')[0] !== version) return `Node.js ${inv.nodejs} is installed`

@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,20 @@ func TestInventoryClean(t *testing.T) {
 	}
 	if !slices.Equal(got.PHP, []string{"7.4", "8.3"}) {
 		t.Fatalf("php = %v", got.PHP)
+	}
+	if (Inventory{OS: "debian"}).Clean().OS != "debian" || (Inventory{OS: "Debian GNU/Linux\n"}).Clean().OS != "" {
+		t.Fatal("the OS id is kept only when it looks like one")
+	}
+	// Debian has no MySQL package, whatever else is installed.
+	mysql := StackInstall{Component: ComponentMySQL}
+	if c := StackConflict(mysql, Inventory{OS: "debian"}); !strings.Contains(c, "MariaDB") {
+		t.Fatalf("MySQL on Debian: %q", c)
+	}
+	if c := StackConflict(mysql, Inventory{OS: "ubuntu"}); c != "" {
+		t.Fatalf("MySQL on Ubuntu: %q", c)
+	}
+	if c := StackConflict(StackInstall{Component: ComponentMariaDB}, Inventory{OS: "debian"}); c != "" {
+		t.Fatalf("MariaDB on Debian: %q", c)
 	}
 	if empty := (Inventory{}).Clean(); empty.PHP == nil {
 		t.Fatal("PHP should be an empty list, not null")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,25 @@ func cronFilePath(user string) string {
 	return filepath.Join(cronDir, protocol.CronFileName(user))
 }
 
+// Debian's smaller images come without cron. Keel's files in /etc/cron.d
+// would then sit there and never run, so the first cron job installs it.
+var (
+	haveCron = func() bool {
+		_, err := os.Stat("/usr/sbin/cron")
+		return err == nil
+	}
+	installCron = func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second) // inside the panel's wait for a direct job
+		defer cancel()
+		var out bytes.Buffer
+		install := aptInstall("cron")
+		if err := runCommand(ctx, &out, install.args[0], install.args[1:]...); err != nil {
+			return out.String(), err
+		}
+		return out.String(), runCommand(ctx, &out, "systemctl", "enable", "--now", "cron")
+	}
+)
+
 // runCronSync replaces Keel's cron file for one user, or removes it when no
 // entries are left.
 func runCronSync(job protocol.Job) protocol.JobResult {
@@ -65,6 +85,11 @@ func runCronSync(job protocol.Job) protocol.JobResult {
 			return protocol.JobResult{Error: "removing " + path + ": " + err.Error()}
 		}
 		return protocol.JobResult{OK: true, Output: "removed " + path}
+	}
+	if !haveCron() {
+		if out, err := installCron(); err != nil {
+			return protocol.JobResult{Error: "cron is not installed on this server, and installing it failed: " + firstLineOf(strings.TrimSpace(out)+"\n"+err.Error())}
+		}
 	}
 	// The temporary file's name has a dot, so cron skips it until the
 	// rename; cron also refuses files writable by others than root.
