@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -81,6 +82,8 @@ func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`
+		// Cloud, when set, also creates the machine at a cloud provider.
+		Cloud *cloudServerInput `json:"cloud"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -97,10 +100,24 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"server":  a.view(sv),
-		"install": installInfo{Command: a.installCommand(tok), ExpiresAt: expires},
-	})
+	out := map[string]any{"install": installInfo{Command: a.installCommand(tok), ExpiresAt: expires}}
+	if in.Cloud != nil {
+		inst, status, msg := a.createCloudServer(r.Context(), accountID(r), sv, *in.Cloud, tok)
+		if status != 0 {
+			if err := a.store.DeleteServer(r.Context(), accountID(r), sv.ID); err != nil {
+				log.Printf("removing server %d after a failed cloud create: %v", sv.ID, err)
+			}
+			writeError(w, status, msg)
+			return
+		}
+		if sv, err = a.store.GetServer(r.Context(), accountID(r), sv.ID); err != nil {
+			internalError(w, err)
+			return
+		}
+		out["cloud"] = inst
+	}
+	out["server"] = a.view(sv)
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (a *API) handleGetServer(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +132,14 @@ func (a *API) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	sv, ok := a.serverFromPath(w, r)
 	if !ok {
 		return
+	}
+	// With ?destroy=true the machine is deleted at its cloud provider first;
+	// if that fails, the server stays in Keel so it isn't lost sight of.
+	if r.URL.Query().Get("destroy") == "true" {
+		if status, msg := a.destroyCloudServer(r.Context(), accountID(r), sv); status != 0 {
+			writeError(w, status, msg)
+			return
+		}
 	}
 	if err := a.store.DeleteServer(r.Context(), accountID(r), sv.ID); err != nil && !isNotFound(err) {
 		internalError(w, err)

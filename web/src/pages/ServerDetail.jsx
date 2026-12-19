@@ -5,6 +5,7 @@ import { usePolling } from '../usePolling.js'
 import { can, useAuth } from '../App.jsx'
 import { Button, Card, ErrorNote, Meter, Sparkline, Spinner, StatusDot } from '../components/ui.jsx'
 import InstallSteps from '../components/InstallSteps.jsx'
+import { CloudBooting } from '../components/Cloud.jsx'
 import { JobsCard } from '../components/Jobs.jsx'
 import { StackCard } from '../components/Stack.jsx'
 import { SitesCard } from '../components/Sites.jsx'
@@ -42,8 +43,22 @@ export default function ServerDetail() {
 
   const remove = async () => {
     if (!confirm(`Remove ${server.name} from Keel? The agent on the server will be disconnected.`)) return
+    // A machine Keel created can be destroyed at its provider too. That
+    // cannot be undone, so it takes the server's name typed out.
+    let destroy = false
+    if (server.cloud_id && server.cloud_account_id != null) {
+      const typed = prompt(
+        `Keel created this machine (${server.cloud_provider} ${server.cloud_id}). To also DESTROY it there, with its disk and everything on it, type the server's name: ${server.name}\n\nLeave this empty to only remove it from Keel; the machine keeps running and the provider keeps billing for it.`,
+      )
+      if (typed === null) return
+      if (typed.trim() !== '' && typed.trim() !== server.name) {
+        alert('That is not the server name. Nothing was removed.')
+        return
+      }
+      destroy = typed.trim() === server.name
+    }
     try {
-      await api.deleteServer(server.id)
+      await api.deleteServer(server.id, destroy)
       navigate('/servers')
     } catch (err) {
       alert(err.message)
@@ -78,7 +93,10 @@ export default function ServerDetail() {
 
       {!server.linked ? (
         admin ? (
-          <PendingInstall serverId={server.id} />
+          <>
+            {server.cloud_id && server.cloud_account_id != null && <CloudBooting server={server} />}
+            <PendingInstall serverId={server.id} />
+          </>
         ) : (
           <Card className="p-6 text-sm text-slate-600">This server isn't linked yet. An admin can get its install command.</Card>
         )

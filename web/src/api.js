@@ -94,8 +94,13 @@ export const api = {
 
   servers: () => request('GET', '/api/servers'),
   server: (id) => request('GET', `/api/servers/${id}`),
-  createServer: (name) => request('POST', '/api/servers', { name }),
-  deleteServer: (id) => request('DELETE', `/api/servers/${id}`),
+  createServer: (name, cloud) => request('POST', '/api/servers', cloud ? { name, cloud } : { name }),
+  deleteServer: (id, destroy) => request('DELETE', `/api/servers/${id}${destroy ? '?destroy=true' : ''}`),
+  cloudAccounts: () => request('GET', '/api/cloud-accounts'),
+  createCloudAccount: (provider, name, credentials) => request('POST', '/api/cloud-accounts', { provider, name, credentials }),
+  deleteCloudAccount: (id) => request('DELETE', `/api/cloud-accounts/${id}`),
+  cloudOptions: (id) => request('GET', `/api/cloud-accounts/${id}/options`),
+  serverCloud: (id) => request('GET', `/api/servers/${id}/cloud`),
   installCommand: (id) => request('POST', `/api/servers/${id}/install-command`),
   stats: (id) => request('GET', `/api/servers/${id}/stats`),
   serviceAction: (id, name, action) =>

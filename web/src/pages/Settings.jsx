@@ -9,6 +9,7 @@ import { AuditLogCard } from '../components/AuditLog.jsx'
 import { TwoFactorCard } from '../components/Security.jsx'
 import { TeamCard } from '../components/Team.jsx'
 import { GitHostsCard } from '../components/GitHosts.jsx'
+import { CloudAccountsCard } from '../components/Cloud.jsx'
 import { can, useAuth } from '../App.jsx'
 
 // Tabs, with the role each needs.
@@ -48,6 +49,7 @@ export default function Settings() {
           <StorageCard />
           <GitHubAppCard />
           <GitHostsCard />
+          <CloudAccountsCard />
         </>
       )}
       {tab === 'security' && <TwoFactorCard />}
