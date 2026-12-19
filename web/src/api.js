@@ -28,6 +28,36 @@ async function request(method, path, body) {
   return data
 }
 
+// filesURL builds a file manager URL: query picks the scope (site_id=… or
+// root=1), path the file or folder (the top of the scope when empty).
+function filesURL(serverId, suffix, query, path) {
+  return `/api/servers/${serverId}/files${suffix}?${query}${path ? `&path=${encodeURIComponent(path)}` : ''}`
+}
+
+// uploadFile sends a file as the request body. It uses XMLHttpRequest,
+// which reports upload progress (fetch does not).
+function uploadFile(serverId, query, path, file, overwrite, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', filesURL(serverId, '/upload', query, path) + (overwrite ? '&overwrite=1' : ''))
+    xhr.setRequestHeader('X-Keel-Request', '1')
+    xhr.upload.onprogress = (e) => onProgress?.(e.loaded)
+    xhr.onload = () => {
+      if (xhr.status === 204) return resolve(null)
+      let message = `Upload failed (${xhr.status})`
+      try {
+        message = JSON.parse(xhr.responseText).error || message
+      } catch {
+        // not JSON
+      }
+      if (xhr.status === 401) window.dispatchEvent(new Event('keel:logged-out'))
+      reject(new ApiError(xhr.status, message))
+    }
+    xhr.onerror = () => reject(new ApiError(0, 'The upload failed; check the connection'))
+    xhr.send(file)
+  })
+}
+
 export const api = {
   authStatus: () => request('GET', '/api/auth/status'),
   me: () => request('GET', '/api/auth/me'),
@@ -56,6 +86,13 @@ export const api = {
   firewall: (serverId) => request('GET', `/api/servers/${serverId}/firewall`),
   changeFirewall: (serverId, change) => request('POST', `/api/servers/${serverId}/firewall`, change),
   installFirewall: (serverId) => request('POST', `/api/servers/${serverId}/firewall/install`),
+  listFiles: (serverId, query, path) => request('GET', filesURL(serverId, '', query, path)),
+  readFile: (serverId, query, path) => request('GET', filesURL(serverId, '/content', query, path)),
+  saveFile: (serverId, query, path, content, create) =>
+    request('PUT', filesURL(serverId, '/content', query, path), { content, create }),
+  fileOp: (serverId, query, op) => request('POST', filesURL(serverId, '/op', query), op),
+  downloadURL: (serverId, query, path) => filesURL(serverId, '/download', query, path),
+  uploadFile,
   serverUsers: (serverId) => request('GET', `/api/servers/${serverId}/system-users`),
   createServerUser: (serverId, name, sudo) => request('POST', `/api/servers/${serverId}/system-users`, { name, sudo }),
   deleteServerUser: (serverId, name) => request('DELETE', `/api/servers/${serverId}/system-users/${name}`),

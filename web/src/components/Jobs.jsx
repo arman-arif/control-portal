@@ -44,6 +44,10 @@ export function jobLabel(action, params) {
     return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
   }
   if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
+  if (action === 'files.op') {
+    const verb = { save: 'Save', upload: 'Upload', mkdir: 'Make folder', rename: 'Rename', delete: 'Delete', chmod: `Set mode ${params?.mode} on` }[params?.op] ?? params?.op
+    return `${verb} ${params?.path ?? ''}${params?.to ? ` to ${params.to}` : ''} (as ${params?.user ?? '?'})`
+  }
   if (action === 'ssh.key.add') return `Add SSH key ${params?.comment || params?.fingerprint || ''} to ${params?.user ?? ''}`
   if (action === 'ssh.key.remove') return `Remove SSH key ${params?.fingerprint ?? ''} from ${params?.user ?? ''}`
   if (action === 'user.create') return `Create user ${params?.name ?? ''}${params?.sudo ? ' with sudo' : ''}`
