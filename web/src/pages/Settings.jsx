@@ -6,9 +6,11 @@ import { Button, Card, ErrorNote, Field, Spinner } from '../components/ui.jsx'
 import { StorageCard } from '../components/Storage.jsx'
 import { EmailCard } from '../components/Email.jsx'
 import { AuditLogCard } from '../components/AuditLog.jsx'
+import { TwoFactorCard } from '../components/Security.jsx'
 
 const tabs = [
   ['general', 'General'],
+  ['security', 'Security'],
   ['audit', 'Audit log'],
 ]
 
@@ -40,6 +42,7 @@ export default function Settings() {
           <GitHubAppCard />
         </>
       )}
+      {tab === 'security' && <TwoFactorCard />}
       {tab === 'audit' && <AuditLogCard />}
     </div>
   )

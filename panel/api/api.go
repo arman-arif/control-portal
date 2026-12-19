@@ -108,6 +108,12 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
 	mux.Handle("GET /api/auth/me", a.requireUser(a.handleMe))
 	mux.Handle("GET /api/audit", a.requireUser(a.handleListAudit))
+	mux.HandleFunc("POST /api/auth/2fa", a.handleSecondFactor)
+	mux.Handle("GET /api/account/2fa", a.requireUser(a.handleGetTwoFactor))
+	mux.Handle("POST /api/account/2fa/totp", a.requireUser(a.handleSetupTOTP))
+	mux.Handle("POST /api/account/2fa/totp/confirm", a.requireUser(a.handleConfirmTOTP))
+	mux.Handle("POST /api/account/2fa/totp/disable", a.requireUser(a.handleDisableTOTP))
+	mux.Handle("POST /api/account/2fa/recovery", a.requireUser(a.handleNewRecoveryCodes))
 
 	mux.Handle("GET /api/servers", a.requireUser(a.handleListServers))
 	mux.Handle("POST /api/servers", a.requireUser(a.handleCreateServer))

@@ -98,7 +98,7 @@ func (a *API) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"signup_open": open, "needs_setup": n == 0})
+	writeJSON(w, http.StatusOK, map[string]any{"signup_open": open, "needs_setup": n == 0, "pending_2fa": a.pendingMethods(r)})
 }
 
 type credentials struct {
@@ -191,6 +191,20 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.logins.Reset(key)
+	t, err := a.store.TwoFactor(r.Context(), u.ID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if t.Enabled() {
+		setAuditActor(r, u, "auth.password_ok")
+		if err := a.startPending(w, r, u.ID); err != nil {
+			internalError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"two_factor": twoFactorMethods(t)})
+		return
+	}
 	setAuditActor(r, u, "auth.login")
 	if err := a.startSession(w, r, u.ID); err != nil {
 		internalError(w, err)

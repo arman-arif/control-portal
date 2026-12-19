@@ -133,7 +133,7 @@ func (s *Store) SessionUser(ctx context.Context, tokenHash []byte) (User, error)
 	var u User
 	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.created_at FROM sessions s
 		JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash=$1 AND s.expires_at > now()`, tokenHash).
+		WHERE s.token_hash=$1 AND s.expires_at > now() AND NOT s.pending`, tokenHash).
 		Scan(&u.ID, &u.Email, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
