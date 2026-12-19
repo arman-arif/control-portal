@@ -170,6 +170,11 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/sites/{id}/backup-schedule", a.requireUser(a.handleSetSchedule))
 	mux.Handle("GET /api/databases/{id}/backup-schedule", a.requireUser(a.handleGetSchedule))
 	mux.Handle("PUT /api/databases/{id}/backup-schedule", a.requireUser(a.handleSetSchedule))
+	// Database browser: tables, rows, row edits and a SQL box, as database root.
+	mux.Handle("GET /api/databases/{id}/tables", a.requireUser(a.handleListTables))
+	mux.Handle("GET /api/databases/{id}/tables/{table}/rows", a.requireUser(a.handleTableRows))
+	mux.Handle("POST /api/databases/{id}/tables/{table}/rows", a.requireUser(a.handleChangeRow))
+	mux.Handle("POST /api/databases/{id}/sql", a.requireUser(a.handleRunSQL))
 	mux.Handle("PUT /api/servers/{id}/root-tools", a.requireUser(a.handleSetRootTools))
 	mux.Handle("GET /api/servers/{id}/cron", a.requireUser(a.handleListCron))
 	mux.Handle("POST /api/servers/{id}/cron", a.requireUser(a.handleCreateCron))

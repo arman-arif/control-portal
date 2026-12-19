@@ -44,6 +44,10 @@ export function jobLabel(action, params) {
     return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
   }
   if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
+  if (action === 'db.query') {
+    if (params?.op === 'sql') return `Run SQL in ${params?.database ?? ''}`
+    return `${{ insert: 'Insert a row into', update: 'Edit a row of', delete: 'Delete a row from' }[params?.op] ?? params?.op} ${params?.database ?? ''}.${params?.table ?? ''}`
+  }
   if (action === 'files.op') {
     const verb = { save: 'Save', upload: 'Upload', mkdir: 'Make folder', rename: 'Rename', delete: 'Delete', chmod: `Set mode ${params?.mode} on` }[params?.op] ?? params?.op
     return `${verb} ${params?.path ?? ''}${params?.to ? ` to ${params.to}` : ''} (as ${params?.user ?? '?'})`

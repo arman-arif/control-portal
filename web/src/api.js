@@ -86,6 +86,14 @@ export const api = {
   firewall: (serverId) => request('GET', `/api/servers/${serverId}/firewall`),
   changeFirewall: (serverId, change) => request('POST', `/api/servers/${serverId}/firewall`, change),
   installFirewall: (serverId) => request('POST', `/api/servers/${serverId}/firewall/install`),
+  dbTables: (id) => request('GET', `/api/databases/${id}/tables`),
+  dbRows: (id, table, { offset = 0, order = '', desc = false } = {}) =>
+    request(
+      'GET',
+      `/api/databases/${id}/tables/${encodeURIComponent(table)}/rows?offset=${offset}${order ? `&order=${encodeURIComponent(order)}${desc ? '&desc=1' : ''}` : ''}`,
+    ),
+  dbChangeRow: (id, table, change) => request('POST', `/api/databases/${id}/tables/${encodeURIComponent(table)}/rows`, change),
+  dbRunSQL: (id, sql) => request('POST', `/api/databases/${id}/sql`, { sql }),
   listFiles: (serverId, query, path) => request('GET', filesURL(serverId, '', query, path)),
   readFile: (serverId, query, path) => request('GET', filesURL(serverId, '/content', query, path)),
   saveFile: (serverId, query, path, content, create) =>
