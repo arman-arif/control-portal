@@ -60,7 +60,7 @@ The promise to the user: *point the panel at a fresh server, and from then on yo
 
 Each milestone matches a step in the agreed plan. "v1" means the first usable release (end of milestone 3).
 
-**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. The hosting part of milestone 4 is done: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts. The server tools are next, to be planned separately.
+**Status (December 2026):** milestones 1 to 3 are done, so v1 is complete. Milestone 4 is done: backups (on demand or scheduled, on the server or in S3-compatible storage), restore, staging, email settings and alerts, then the server tools: a per-server root tools switch, cron jobs, the firewall (UFW), users and SSH keys, a file manager and a database browser.
 
 ### Milestone 1: Blueprint (this document) (done)
 Agree on scope and architecture.
@@ -90,12 +90,13 @@ Hosting (done, December 2026):
 - Staging copy of a site, push staging to live
 - Monitoring alerts (server offline, disk nearly full, high load, SSL expiring) by email
 
-Server tools (not started):
-- File manager (browse, upload, edit, permissions)
-- Cron job manager
-- Firewall rules (UFW)
-- Database browser
+Server tools (done, December 2026):
+- Root tools: a per-server switch, off by default, for everything that acts as root
+- Cron job manager (site users; root with root tools)
+- Firewall rules (UFW), with a guard that keeps SSH open
 - Server user and SSH key management
+- File manager (browse, upload, download, edit, permissions)
+- Database browser (tables, rows, row edits, SQL)
 
 ### Later (not scheduled)
 - Teams, roles and audit log
@@ -162,3 +163,13 @@ Milestone 4 (December 2026):
 20. **Schedules**: one per site or database, daily or weekly at a UTC hour, with a storage and a number to keep. The panel checks every minute; a schedule runs once for its latest slot it hasn't run for and that came after it was set, so a panel that was down catches up with one backup. The slot is taken before the backup starts, so a server that is offline or busy is skipped until the next slot. Retention deletes only scheduled backups beyond the number to keep, in the same storage, after a scheduled backup succeeds.
 21. **Staging**: a staging copy is a site on the same server (`sites.staging_of`), made by a queued chain: create the site, its `<name>_stg` databases and a `stg<id>` user, back up live, restore that backup into the copy with its `.env` database lines rewritten (the password added only when the job is sent and passed in the environment, never on a command line). Push to live backs up live and staging, then restores staging's backup onto live, keeping live's `.env`. A restore that needs those backups checks in `Prepare` that they succeeded. Copy and push jobs aren't tied to a site, so a refused push never marks live as failed; the staging site shows its latest one (`sites.staging_job_id`).
 22. **Alerts** are checked every minute by `API.RunAlerts` from what the panel knows: the hub's live state (latest stats, inventory, online) and `servers.last_seen_at`. Load uses the agent's own 15-minute average rather than panel history, which is short and lost on restart. An alert is emailed once when it starts and once when it ends; `alert_states` holds the open ones, written only after the email was sent (a failed send is retried next minute). Disk and load clear below a lower mark to avoid flapping. Offline time counts from the later of last seen and panel start. Nothing but offline is judged while a server is offline; an open alert whose kind is turned off, or whose certificate is gone, closes without an email; no email settings means no alerts.
+
+Milestone 4 server tools (December 2026). Ariful chose the powerful options knowing that a panel login can then reach root; the guards below are what keeps that deliberate.
+
+23. **Root tools** are a per-server switch (`servers.root_tools`), off by default and turned on by typing the server's name. It gates root cron jobs, the SSH keys of root and of users that aren't a site's, new users with sudo, and the file manager's whole-server view. Turning it off removes root's cron file and keeps those jobs in the panel, paused.
+24. **Cron jobs** are Keel's files in `/etc/cron.d` (`keel-<user>`), one per user, rewritten whole from the panel (`cron.sync`, direct) under a per-server advisory lock. Each line runs in the user's home folder with `MAILTO=""`; `%` is escaped so commands read as in a shell. "Run now" is a queued `cron.run` as that user.
+25. **Firewall**: Keel owns all of UFW, reading its rules from `ufw show added` and the defaults file and changing them with `ufw` itself. Changes that would cut off SSH are refused (the ports come from `sshd -T`): adding a rule that blocks SSH from anywhere, and, while UFW is active, deleting a rule or changing the default policy when that would leave SSH blocked. Enabling UFW first adds an SSH rule. Installing UFW is a queued job.
+26. **Users and SSH keys**: the list is root and every user with a uid of 1000 or more. A site's user can always get keys: its first key gives it `/bin/bash`, its last removed key gives back `nologin`. Keys are read without following links at `.ssh` or `authorized_keys` and written as the user. A locked account (`!`) is changed to `*` so sshd accepts keys. Users Keel creates (`server_users`) get no password, so keys only, and optional passwordless sudo in `/etc/sudoers.d/keel-<user>` (checked with `visudo -cf`). Only those users can be deleted or have sudo changed; deleting ends their processes first.
+27. **File manager**: one direct `files.op` job per operation. For a site it runs in `keel-agent fileop`, started as the site's user, so the operating system decides what it can reach (a planted symlink to `/root` is refused). Paths are checked to stay in the scope on both sides. Text files up to 1 MB open in the browser; uploads (up to 512 MB) and downloads go in 512 KiB chunks under the WebSocket limit. An upload is written to a hidden temporary file that replaces the target with its last chunk.
+28. **Database browser**: `db.query` runs SQL through the `mysql` client as database root, in one database Keel manages. The client runs with `--binary-mode` and `--local-infile=0`, because its own commands (`\!`, `system`) would run a shell as root and `LOAD DATA LOCAL` would read any file. The panel builds the SQL for browsing and row edits: names in backticks, values as hex literals. The SQL box runs any SQL, with a 30-second statement limit and results capped at 1000 rows per set, 16 KiB per value and 512 KiB in all.
+29. **History without secrets**: every server tool change is recorded in the job history. Records hold paths, key fingerprints, tables and operations, never file contents, full keys, row values or SQL text.

@@ -2,7 +2,7 @@
 
 Keel is a self-hosted control panel for your servers: Ploi-style deployments, Cloudways-style managed hosting and aaPanel-style server tools in one place. See [docs/SPEC.md](docs/SPEC.md) for the full blueprint.
 
-## What works today (v1, and the hosting part of milestone 4)
+## What works today (v1 and milestone 4)
 
 - Create the owner account and log in
 - Add a server and get a one-line install command
@@ -120,7 +120,7 @@ sudo install -m 0755 /tmp/keel-agent /usr/local/bin/keel-agent
 sudo systemctl restart keel-agent
 ```
 
-Servers linked before December 2026 need this once: they used the ondrej/php PPA, which is deprecated and now makes `apt-get update` fail. The new agent moves PHP to packages.sury.org at the next stack install or **Refresh package lists**. Backups, restore and staging also need an agent from this update: an older one refuses those jobs, and the job says so. Alerts and scheduling run in the panel and work with any agent.
+Servers linked before December 2026 need this once: they used the ondrej/php PPA, which is deprecated and now makes `apt-get update` fail. The new agent moves PHP to packages.sury.org at the next stack install or **Refresh package lists**. Backups, restore and staging also need an agent from this update, and so do the server tools (cron jobs, firewall, users and SSH keys, files, database browser): an older one refuses those jobs, and the panel says to update the agent. Alerts and scheduling run in the panel and work with any agent.
 
 ## Pinning the panel's certificate
 
