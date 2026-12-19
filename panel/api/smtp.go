@@ -172,6 +172,25 @@ func (a *API) sendAccountMail(ctx context.Context, userID int64, fallbackTo, sub
 	if to == "" {
 		to = fallbackTo
 	}
+	return a.mailWith(ctx, m, password, to, subject, body)
+}
+
+// mailTo sends a message to one address with an account's saved settings.
+func (a *API) mailTo(ctx context.Context, accountID int64, to, subject, body string) error {
+	m, err := a.store.GetSMTP(ctx, accountID)
+	if isNotFound(err) {
+		return errNoMail
+	} else if err != nil {
+		return err
+	}
+	password, err := a.savedSMTPPassword(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	return a.mailWith(ctx, m, password, to, subject, body)
+}
+
+func (a *API) mailWith(ctx context.Context, m store.SMTP, password, to, subject, body string) error {
 	s := mail.Server{Host: m.Host, Port: m.Port, TLSMode: m.TLSMode, Username: m.Username, Password: password, From: m.From}
 	return a.cfg.SendMail(ctx, s, mail.Message{To: to, Subject: subject, Body: body})
 }

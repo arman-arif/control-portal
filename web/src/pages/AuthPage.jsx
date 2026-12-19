@@ -128,6 +128,7 @@ function Shell({ children }) {
 
 const methodText = {
   totp: { title: 'Code from your authenticator app', label: '6-digit code', hint: '123456', mode: 'numeric' },
+  email: { title: 'Code sent to your email', label: 'Code from the email', hint: '123456', mode: 'numeric' },
   recovery: { title: 'Recovery code', label: 'One of your recovery codes', hint: 'abcde-fghjk', mode: 'text' },
 }
 
@@ -137,7 +138,21 @@ function SecondStep({ methods, onDone, onRestart }) {
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sentTo, setSentTo] = useState('')
   const text = methodText[method]
+
+  const sendEmail = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      setSentTo((await api.sendLoginEmail()).sent_to)
+    } catch (err) {
+      setError(err.message)
+      if (/log in again/.test(err.message)) setTimeout(onRestart, 1500)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -157,24 +172,39 @@ function SecondStep({ methods, onDone, onRestart }) {
   return (
     <Card className="p-6">
       <h1 className="text-lg font-semibold">Two-factor login</h1>
-      <p className="mt-1 text-sm text-slate-500">{text.title}</p>
-      <form onSubmit={submit} className="mt-5 space-y-4">
-        <Field
-          label={text.label}
-          autoComplete="one-time-code"
-          inputMode={text.mode}
-          autoFocus
-          required
-          placeholder={text.hint}
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-        />
-        <ErrorNote>{error}</ErrorNote>
-        <Button type="submit" disabled={busy} className="w-full">
-          {busy && <Spinner />}
-          Continue
-        </Button>
-      </form>
+      <p className="mt-1 text-sm text-slate-500">{method === 'email' && sentTo ? `We sent a code to ${sentTo}.` : text.title}</p>
+      {method === 'email' && !sentTo ? (
+        <div className="mt-5 space-y-4">
+          <ErrorNote>{error}</ErrorNote>
+          <Button onClick={sendEmail} disabled={busy} className="w-full">
+            {busy && <Spinner />}
+            Email me a code
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="mt-5 space-y-4">
+          <Field
+            label={text.label}
+            autoComplete="one-time-code"
+            inputMode={text.mode}
+            autoFocus
+            required
+            placeholder={text.hint}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+          />
+          <ErrorNote>{error}</ErrorNote>
+          <Button type="submit" disabled={busy} className="w-full">
+            {busy && <Spinner />}
+            Continue
+          </Button>
+          {method === 'email' && (
+            <button type="button" className="block w-full text-center text-sm text-slate-500 hover:underline" onClick={sendEmail}>
+              Send a new code
+            </button>
+          )}
+        </form>
+      )}
       <div className="mt-4 space-y-1 text-center text-sm">
         {methods
           .filter((m) => m !== method)
