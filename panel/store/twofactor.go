@@ -23,6 +23,7 @@ type Pending struct {
 	Attempts         int
 	EmailCodeHash    []byte
 	EmailCodeExpires *time.Time
+	WebAuthnSession  []byte
 }
 
 // PendingSessionAttempt counts a try at a pending session's second factor
@@ -31,8 +32,8 @@ func (s *Store) PendingSessionAttempt(ctx context.Context, tokenHash []byte) (Pe
 	var p Pending
 	err := s.db.QueryRow(ctx, `UPDATE sessions s SET attempts = s.attempts + 1 FROM users u
 		WHERE s.token_hash=$1 AND s.pending AND s.expires_at > now() AND u.id = s.user_id
-		RETURNING u.id, u.email, u.created_at, s.attempts, s.email_code_hash, s.email_code_expires`, tokenHash).
-		Scan(&p.User.ID, &p.User.Email, &p.User.CreatedAt, &p.Attempts, &p.EmailCodeHash, &p.EmailCodeExpires)
+		RETURNING u.id, u.email, u.created_at, s.attempts, s.email_code_hash, s.email_code_expires, s.webauthn_session`, tokenHash).
+		Scan(&p.User.ID, &p.User.Email, &p.User.CreatedAt, &p.Attempts, &p.EmailCodeHash, &p.EmailCodeExpires, &p.WebAuthnSession)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -76,16 +77,17 @@ type TwoFactor struct {
 	TOTPSecret   []byte
 	TOTPPending  []byte
 	Email        bool
+	Passkeys     int
 	RecoveryLeft int
 }
 
-func (t TwoFactor) Enabled() bool { return t.TOTPSecret != nil || t.Email }
+func (t TwoFactor) Enabled() bool { return t.TOTPSecret != nil || t.Email || t.Passkeys > 0 }
 
 func (s *Store) TwoFactor(ctx context.Context, userID int64) (TwoFactor, error) {
 	var t TwoFactor
-	err := s.db.QueryRow(ctx, `SELECT totp_secret, totp_pending, email_2fa,
+	err := s.db.QueryRow(ctx, `SELECT totp_secret, totp_pending, email_2fa, (SELECT count(*) FROM passkeys WHERE user_id=$1),
 		(SELECT count(*) FROM recovery_codes WHERE user_id=$1 AND used_at IS NULL) FROM users WHERE id=$1`, userID).
-		Scan(&t.TOTPSecret, &t.TOTPPending, &t.Email, &t.RecoveryLeft)
+		Scan(&t.TOTPSecret, &t.TOTPPending, &t.Email, &t.Passkeys, &t.RecoveryLeft)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -102,7 +104,7 @@ func (s *Store) PasswordHash(ctx context.Context, userID int64) (string, error) 
 }
 
 // hasMethod is true when a user has any second factor.
-const hasMethod = `(totp_secret IS NOT NULL OR email_2fa)`
+const hasMethod = `(totp_secret IS NOT NULL OR email_2fa OR EXISTS (SELECT 1 FROM passkeys WHERE passkeys.user_id = users.id))`
 
 // turnOn runs set, which turns a method on, and gives the user recovery
 // codes if it is their first method. It reports whether it did.
@@ -126,12 +128,16 @@ func turnOn(ctx context.Context, tx pgx.Tx, userID int64, recoveryHashes [][]byt
 
 // turnOff runs set, which turns a method off, and drops the recovery codes
 // if no method is left.
-func (s *Store) turnOff(ctx context.Context, userID int64, set string) error {
+func (s *Store) turnOff(ctx context.Context, userID int64, set string, args ...any) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, set, userID); err != nil {
+		tag, err := tx.Exec(ctx, set, append([]any{userID}, args...)...)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1
 			AND NOT (SELECT `+hasMethod+` FROM users WHERE id=$1)`, userID)
 		return err
 	})

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { useAuth } from '../App.jsx'
 import { Button, Card, ErrorNote, Field, Spinner } from '../components/ui.jsx'
+import { getPasskey } from '../webauthn.js'
 
 export default function AuthPage() {
   const { setUser } = useAuth()
@@ -127,6 +128,7 @@ function Shell({ children }) {
 }
 
 const methodText = {
+  passkey: { title: 'Passkey' },
   totp: { title: 'Code from your authenticator app', label: '6-digit code', hint: '123456', mode: 'numeric' },
   email: { title: 'Code sent to your email', label: 'Code from the email', hint: '123456', mode: 'numeric' },
   recovery: { title: 'Recovery code', label: 'One of your recovery codes', hint: 'abcde-fghjk', mode: 'text' },
@@ -140,6 +142,20 @@ function SecondStep({ methods, onDone, onRestart }) {
   const [busy, setBusy] = useState(false)
   const [sentTo, setSentTo] = useState('')
   const text = methodText[method]
+
+  const usePasskey = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      const options = await api.beginPasskeyLogin()
+      onDone(await api.secondFactor('passkey', '', await getPasskey(options)))
+    } catch (err) {
+      setError(err.message)
+      if (/log in again|expired/.test(err.message)) setTimeout(onRestart, 1500)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const sendEmail = async () => {
     setError('')
@@ -173,7 +189,16 @@ function SecondStep({ methods, onDone, onRestart }) {
     <Card className="p-6">
       <h1 className="text-lg font-semibold">Two-factor login</h1>
       <p className="mt-1 text-sm text-slate-500">{method === 'email' && sentTo ? `We sent a code to ${sentTo}.` : text.title}</p>
-      {method === 'email' && !sentTo ? (
+      {method === 'passkey' ? (
+        <div className="mt-5 space-y-4">
+          <p className="text-sm text-slate-700">Use the passkey you added to Keel: your device asks for your fingerprint, face or PIN.</p>
+          <ErrorNote>{error}</ErrorNote>
+          <Button onClick={usePasskey} disabled={busy} className="w-full">
+            {busy && <Spinner />}
+            Use a passkey
+          </Button>
+        </div>
+      ) : method === 'email' && !sentTo ? (
         <div className="mt-5 space-y-4">
           <ErrorNote>{error}</ErrorNote>
           <Button onClick={sendEmail} disabled={busy} className="w-full">
@@ -218,7 +243,7 @@ function SecondStep({ methods, onDone, onRestart }) {
                 setError('')
               }}
             >
-              Use {methodText[m].title.toLowerCase()} instead
+              Use {m === 'passkey' ? 'a passkey' : methodText[m].title.toLowerCase()} instead
             </button>
           ))}
         <button className="block w-full text-slate-500 hover:underline" onClick={onRestart}>
