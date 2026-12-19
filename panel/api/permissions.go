@@ -63,6 +63,7 @@ var routeCaps = map[string]capability{
 	"GET /api/servers/{id}/files/content":         capSite,
 	"GET /api/servers/{id}/files/download":        capSite,
 	"GET /api/databases/{id}/tables/{table}/rows": capSite,
+	"GET /api/workers/{id}/log":                   capSite, // output can hold data
 	// Reads for admins.
 	"GET /api/audit":               capServer,
 	"GET /api/github-app/callback": capServer, // finishes making the GitHub App
@@ -101,6 +102,11 @@ var routeCaps = map[string]capability{
 	"POST /api/servers/{id}/files/upload":          capSite,
 	"POST /api/servers/{id}/files/op":              capSite,
 
+	"POST /api/sites/{id}/workers":   capSite,
+	"PUT /api/workers/{id}":          capSite,
+	"DELETE /api/workers/{id}":       capSite,
+	"POST /api/workers/{id}/restart": capSite,
+
 	// The team.
 	"PUT /api/team/settings":        capTeam,
 	"POST /api/team/invites":        capTeam,
@@ -116,7 +122,7 @@ var routeCaps = map[string]capability{
 // serverKinds are the route prefixes whose {id} is on one server.
 var serverKinds = map[string]bool{
 	"servers": true, "sites": true, "databases": true, "database-users": true,
-	"backups": true, "cron": true, "jobs": true,
+	"backups": true, "cron": true, "jobs": true, "workers": true,
 }
 
 // accountKinds are the other prefixes with an {id}: account-level things,

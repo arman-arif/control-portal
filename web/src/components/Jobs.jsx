@@ -18,6 +18,7 @@ export const componentNames = {
   nodejs: 'Node.js',
   certbot: 'Certbot',
   composer: 'Composer',
+  supervisor: 'Supervisor',
 }
 
 const siteActionLabels = {
@@ -43,6 +44,11 @@ export function jobLabel(action, params) {
     const who = params?.user === 'root' ? 'root' : params?.user ?? ''
     return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
   }
+  if (action === 'worker.sync') {
+    const verb = { create: 'Add', update: 'Change', delete: 'Delete', start: 'Start', stop: 'Stop' }[params?.change] ?? 'Update'
+    return `${verb} worker ${params?.worker ?? ''}`
+  }
+  if (action === 'worker.restart') return `Restart worker ${params?.worker ?? ''}`
   if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
   if (action === 'db.query') {
     if (params?.op === 'sql') return `Run SQL in ${params?.database ?? ''}`
