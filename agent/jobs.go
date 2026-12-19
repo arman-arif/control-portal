@@ -26,6 +26,7 @@ var queuedTimeouts = map[string]time.Duration{
 	protocol.ActionSiteDeployKey:   time.Minute,
 	// A deploy's own timeout comes from its params; this is the ceiling.
 	protocol.ActionSiteDeploy:      protocol.MaxDeployTimeout * time.Minute,
+	protocol.ActionSiteInstall:     15 * time.Minute,
 	protocol.ActionBackupCreate:    2 * time.Hour,
 	protocol.ActionBackupDelete:    10 * time.Minute,
 	protocol.ActionBackupRestore:   2 * time.Hour,
@@ -73,6 +74,8 @@ func runQueuedJob(ctx context.Context, send sendFunc, id string, job protocol.Jo
 		return runCronRun(ctx, send, id, job.Params)
 	case protocol.ActionFirewallInstall:
 		return runSteps(ctx, send, id, firewallInstallSteps())
+	case protocol.ActionSiteInstall:
+		return runSiteInstall(ctx, send, id, job.Params)
 	case protocol.ActionSiteDeploy:
 		var d protocol.Deploy
 		if err := json.Unmarshal(job.Params, &d); err != nil {

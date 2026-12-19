@@ -174,6 +174,17 @@ func (s *Store) CreateDBUser(ctx context.Context, userID, serverID int64, name s
 	return s.GetDBUser(ctx, userID, id)
 }
 
+// DBUserStatus is a database user's status, whoever owns it; for jobs that
+// depend on the user being set up.
+func (s *Store) DBUserStatus(ctx context.Context, id int64) (string, error) {
+	var status string
+	err := s.db.QueryRow(ctx, `SELECT status FROM database_users WHERE id=$1`, id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return status, err
+}
+
 func (s *Store) GetDBUser(ctx context.Context, userID, id int64) (DBUser, error) {
 	return scanDBUser(s.db.QueryRow(ctx, `SELECT `+dbUserCols+` FROM database_users u WHERE u.id=$1 AND u.user_id=$2`, id, userID))
 }

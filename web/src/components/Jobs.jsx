@@ -22,6 +22,11 @@ export const componentNames = {
   python: 'Python',
 }
 
+// Apps Keel installs into a new site, as protocol.Installs.
+export const installNames = {
+  wordpress: 'WordPress',
+}
+
 const siteActionLabels = {
   'site.create': 'Create site',
   'site.update': 'Update site',
@@ -85,6 +90,7 @@ export function jobLabel(action, params) {
   // A location is <server>/<sites|databases>/<name>/<time>.
   if (action === 'backup.restore') return `Restore a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
   if (action === 'backup.delete') return `Delete a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
+  if (action === 'site.install') return `Install ${installNames[params?.app] ?? params?.app ?? 'an app'} on ${params?.site?.domain ?? ''}`.trim()
   if (dbActionLabels[action]) return `${dbActionLabels[action]} ${params?.name ?? ''}`.trim()
   if (siteActionLabels[action]) return `${siteActionLabels[action]} ${params?.domain ?? params?.site?.domain ?? ''}`.trim()
   if (action === 'stack.install' && params?.component) {
