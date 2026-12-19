@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/arman-arif/control-portal/panel/store"
 )
@@ -104,6 +106,76 @@ var routeCaps = map[string]capability{
 	"DELETE /api/team/invites/{id}": capTeam,
 	"PATCH /api/team/members/{id}":  capTeam,
 	"DELETE /api/team/members/{id}": capTeam,
+}
+
+// Per-server limits. A limited member's requests are checked here, from the
+// route alone: /api/<kind>/{id}/... names a server or something on one
+// server. A server they don't have answers 404, like one that isn't there.
+
+// serverKinds are the route prefixes whose {id} is on one server.
+var serverKinds = map[string]bool{
+	"servers": true, "sites": true, "databases": true, "database-users": true,
+	"backups": true, "cron": true, "jobs": true,
+}
+
+// accountKinds are the other prefixes with an {id}: account-level things,
+// not on a server. Lists among them are filtered by their handlers.
+var accountKinds = map[string]bool{
+	"storage-destinations": true, // its backups list is filtered
+	"team":                 true,
+	"account":              true,
+	"hooks":                true, // outside sessions
+}
+
+// routeKind is the first path segment after /api/ of a route pattern.
+func routeKind(pattern string) string {
+	_, path, _ := strings.Cut(pattern, " ")
+	kind, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/"), "/")
+	return kind
+}
+
+// memberServers returns the servers the person is limited to, or nil if
+// they have all of the account's.
+func (a *API) memberServers(r *http.Request) (map[int64]bool, error) {
+	u := userFrom(r)
+	if !u.Limited {
+		return nil, nil
+	}
+	return a.store.MemberServers(r.Context(), u.ID)
+}
+
+// withinServers checks that a limited member's request is for one of
+// their servers, and answers 404 if not.
+func (a *API) withinServers(w http.ResponseWriter, r *http.Request) bool {
+	u := userFrom(r)
+	kind := routeKind(r.Pattern)
+	if !u.Limited || !serverKinds[kind] || !strings.Contains(r.Pattern, "/{id}") {
+		return true
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return true // the handler answers 404
+	}
+	serverID := &id
+	if kind != "servers" {
+		serverID, err = a.store.ResourceServer(r.Context(), u.AccountID, kind, id)
+		if isNotFound(err) {
+			return true // the handler answers 404
+		} else if err != nil {
+			internalError(w, err)
+			return false
+		}
+	}
+	mine, err := a.store.MemberServers(r.Context(), u.ID)
+	if err != nil {
+		internalError(w, err)
+		return false
+	}
+	if serverID == nil || !mine[*serverID] {
+		writeError(w, http.StatusNotFound, "not found")
+		return false
+	}
+	return true
 }
 
 // routeCap is what a request needs.

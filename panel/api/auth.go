@@ -67,7 +67,7 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 		}
 		r = setAuditActor(r, u, "")
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
-		if !a.allow(w, r, routeCap(r)) {
+		if !a.allow(w, r, routeCap(r)) || !a.withinServers(w, r) {
 			return
 		}
 		next(w, r)

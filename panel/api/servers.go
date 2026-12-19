@@ -64,9 +64,16 @@ func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	out := make([]serverView, len(servers))
-	for i, sv := range servers {
-		out[i] = a.view(sv)
+	mine, err := a.memberServers(r)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	out := []serverView{}
+	for _, sv := range servers {
+		if mine == nil || mine[sv.ID] {
+			out = append(out, a.view(sv))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
