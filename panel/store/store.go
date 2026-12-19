@@ -91,6 +91,8 @@ type User struct {
 	// (they are its owner) or their team's.
 	AccountID int64  `json:"account_id"`
 	Role      string `json:"role"`
+	// Limited means the user works on chosen servers only (member_servers).
+	Limited bool `json:"limited"`
 }
 
 // RoleOwner is the role of a user on their own account.
@@ -99,9 +101,12 @@ const RoleOwner = "owner"
 // userCols selects a user (as u) with their account and role.
 const userCols = `u.id, u.email, u.created_at,
 	COALESCE((SELECT tm.account_id FROM team_members tm WHERE tm.user_id = u.id), u.id),
-	COALESCE((SELECT tm.role FROM team_members tm WHERE tm.user_id = u.id), 'owner')`
+	COALESCE((SELECT tm.role FROM team_members tm WHERE tm.user_id = u.id), 'owner'),
+	COALESCE((SELECT NOT tm.all_servers FROM team_members tm WHERE tm.user_id = u.id), false)`
 
-func (u *User) dest() []any { return []any{&u.ID, &u.Email, &u.CreatedAt, &u.AccountID, &u.Role} }
+func (u *User) dest() []any {
+	return []any{&u.ID, &u.Email, &u.CreatedAt, &u.AccountID, &u.Role, &u.Limited}
+}
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int

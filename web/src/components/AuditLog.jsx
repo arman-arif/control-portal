@@ -16,7 +16,7 @@ const labels = {
   'team.joined': 'Joined the team',
   'POST /api/team/invites': 'Invited someone to the team',
   'DELETE /api/team/invites/{id}': 'Cancelled an invite',
-  'PATCH /api/team/members/{id}': 'Changed a member\'s role',
+  'PATCH /api/team/members/{id}': 'Changed a member\'s role or servers',
   'DELETE /api/team/members/{id}': 'Removed a member',
   'POST /api/account/2fa/passkeys': 'Started adding a passkey',
   'POST /api/account/2fa/passkeys/finish': 'Added a passkey',

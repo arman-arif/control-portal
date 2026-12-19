@@ -16,12 +16,17 @@ type Member struct {
 	Role      string    `json:"role"`
 	TwoFactor bool      `json:"two_factor"`
 	CreatedAt time.Time `json:"created_at"`
+	// AllServers off limits the member to ServerIDs.
+	AllServers bool    `json:"all_servers"`
+	ServerIDs  []int64 `json:"server_ids"`
 }
 
 // TeamMembers lists an account's owner, then its members.
 func (s *Store) TeamMembers(ctx context.Context, accountID int64) ([]Member, error) {
 	rows, err := s.db.Query(ctx, `SELECT u.id, u.email, COALESCE(tm.role, 'owner'),
-			(SELECT `+hasMethod+` FROM users WHERE users.id = u.id), COALESCE(tm.created_at, u.created_at)
+			(SELECT `+hasMethod+` FROM users WHERE users.id = u.id), COALESCE(tm.created_at, u.created_at),
+			COALESCE(tm.all_servers, true),
+			COALESCE((SELECT array_agg(ms.server_id ORDER BY ms.server_id) FROM member_servers ms WHERE ms.user_id = u.id), '{}')
 		FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id
 		WHERE u.id = $1 OR tm.account_id = $1
 		ORDER BY tm.created_at NULLS FIRST, u.id`, accountID)
@@ -30,43 +35,53 @@ func (s *Store) TeamMembers(ctx context.Context, accountID int64) ([]Member, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var m Member
-		err := row.Scan(&m.ID, &m.Email, &m.Role, &m.TwoFactor, &m.CreatedAt)
+		err := row.Scan(&m.ID, &m.Email, &m.Role, &m.TwoFactor, &m.CreatedAt, &m.AllServers, &m.ServerIDs)
 		return m, err
 	})
 }
 
 // Invite is a pending invitation to a team.
 type Invite struct {
-	ID         int64     `json:"id"`
-	AccountID  int64     `json:"-"`
-	Email      string    `json:"email"`
-	Role       string    `json:"role"`
-	OwnerEmail string    `json:"team,omitempty"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         int64  `json:"id"`
+	AccountID  int64  `json:"-"`
+	Email      string `json:"email"`
+	Role       string `json:"role"`
+	OwnerEmail string `json:"team,omitempty"`
+	// ServerIDs limits the person to these servers; nil is all servers.
+	ServerIDs []int64   `json:"server_ids"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // CreateInvite invites email to an account, replacing an earlier invite
 // to the same address (and so its link).
-func (s *Store) CreateInvite(ctx context.Context, accountID int64, email, role string, tokenHash []byte, invitedBy int64, expires time.Time) (Invite, error) {
+// serverIDs limits the person to those of the account's servers; nil is all.
+func (s *Store) CreateInvite(ctx context.Context, accountID int64, email, role string, serverIDs []int64, tokenHash []byte, invitedBy int64, expires time.Time) (Invite, error) {
 	inv := Invite{AccountID: accountID, Email: email, Role: role, ExpiresAt: expires}
-	err := s.db.QueryRow(ctx, `INSERT INTO team_invites(account_id, email, role, token_hash, invited_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	var limit any // NULL unless limited: a nil slice must not become '{}'
+	if serverIDs != nil {
+		limit = serverIDs
+	}
+	err := s.db.QueryRow(ctx, `INSERT INTO team_invites(account_id, email, role, token_hash, invited_by, expires_at, server_ids)
+		VALUES ($1, $2, $3, $4, $5, $6,
+			CASE WHEN $7::bigint[] IS NULL THEN NULL ELSE
+				(SELECT COALESCE(array_agg(id ORDER BY id), '{}') FROM servers WHERE user_id=$1 AND id = ANY($7::bigint[])) END)
 		ON CONFLICT (account_id, email) DO UPDATE SET role=EXCLUDED.role, token_hash=EXCLUDED.token_hash,
-			invited_by=EXCLUDED.invited_by, expires_at=EXCLUDED.expires_at, created_at=now()
-		RETURNING id, created_at`, accountID, email, role, tokenHash, invitedBy, expires).Scan(&inv.ID, &inv.CreatedAt)
+			invited_by=EXCLUDED.invited_by, expires_at=EXCLUDED.expires_at, server_ids=EXCLUDED.server_ids, created_at=now()
+		RETURNING id, created_at, server_ids`, accountID, email, role, tokenHash, invitedBy, expires, limit).
+		Scan(&inv.ID, &inv.CreatedAt, &inv.ServerIDs)
 	return inv, err
 }
 
 func (s *Store) ListInvites(ctx context.Context, accountID int64) ([]Invite, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, account_id, email, role, expires_at, created_at FROM team_invites
+	rows, err := s.db.Query(ctx, `SELECT id, account_id, email, role, expires_at, created_at, server_ids FROM team_invites
 		WHERE account_id=$1 AND expires_at > now() ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invite, error) {
 		var i Invite
-		err := row.Scan(&i.ID, &i.AccountID, &i.Email, &i.Role, &i.ExpiresAt, &i.CreatedAt)
+		err := row.Scan(&i.ID, &i.AccountID, &i.Email, &i.Role, &i.ExpiresAt, &i.CreatedAt, &i.ServerIDs)
 		return i, err
 	})
 }
@@ -100,7 +115,8 @@ func (s *Store) AcceptInvite(ctx context.Context, tokenHash []byte, passwordHash
 		var inv Invite
 		var invitedBy *int64
 		err := tx.QueryRow(ctx, `DELETE FROM team_invites WHERE token_hash=$1 AND expires_at > now()
-			RETURNING account_id, email, role, invited_by`, tokenHash).Scan(&inv.AccountID, &inv.Email, &inv.Role, &invitedBy)
+			RETURNING account_id, email, role, invited_by, server_ids`, tokenHash).
+			Scan(&inv.AccountID, &inv.Email, &inv.Role, &invitedBy, &inv.ServerIDs)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
@@ -114,21 +130,95 @@ func (s *Store) AcceptInvite(ctx context.Context, tokenHash []byte, passwordHash
 		} else if err != nil {
 			return err
 		}
-		u.AccountID, u.Role = inv.AccountID, inv.Role
-		_, err = tx.Exec(ctx, `INSERT INTO team_members(user_id, account_id, role, invited_by) VALUES ($1, $2, $3, $4)`,
-			u.ID, inv.AccountID, inv.Role, invitedBy)
-		return err
+		u.AccountID, u.Role, u.Limited = inv.AccountID, inv.Role, inv.ServerIDs != nil
+		if _, err = tx.Exec(ctx, `INSERT INTO team_members(user_id, account_id, role, invited_by, all_servers) VALUES ($1, $2, $3, $4, $5)`,
+			u.ID, inv.AccountID, inv.Role, invitedBy, !u.Limited); err != nil {
+			return err
+		}
+		return setMemberServers(ctx, tx, inv.AccountID, u.ID, inv.ServerIDs)
 	})
 	return u, err
 }
 
 // SetMemberRole changes a member's role; the owner has no row to change.
 func (s *Store) SetMemberRole(ctx context.Context, accountID, userID int64, role string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE team_members SET role=$3 WHERE account_id=$1 AND user_id=$2`, accountID, userID, role)
+	// An admin has all servers.
+	tag, err := s.db.Exec(ctx, `UPDATE team_members SET role=$3, all_servers = all_servers OR $3 = 'admin'
+		WHERE account_id=$1 AND user_id=$2`, accountID, userID, role)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	return err
+}
+
+// ErrAdminAllServers means a limit was asked for an admin.
+var ErrAdminAllServers = errors.New("admins have all servers")
+
+// SetMemberServers limits a member to some of the account's servers, or
+// with nil lifts the limit.
+func (s *Store) SetMemberServers(ctx context.Context, accountID, userID int64, serverIDs []int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var role string
+		err := tx.QueryRow(ctx, `UPDATE team_members SET all_servers=$3 WHERE account_id=$1 AND user_id=$2 RETURNING role`,
+			accountID, userID, serverIDs == nil).Scan(&role)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if role == "admin" && serverIDs != nil {
+			return ErrAdminAllServers
+		}
+		return setMemberServers(ctx, tx, accountID, userID, serverIDs)
+	})
+}
+
+func setMemberServers(ctx context.Context, tx pgx.Tx, accountID, userID int64, serverIDs []int64) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM member_servers WHERE user_id=$1`, userID); err != nil {
+		return err
+	}
+	if len(serverIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO member_servers(user_id, server_id)
+		SELECT $2, id FROM servers WHERE user_id=$1 AND id = ANY($3)`, accountID, userID, serverIDs)
+	return err
+}
+
+// MemberServers returns the servers a limited member may use.
+func (s *Store) MemberServers(ctx context.Context, userID int64) (map[int64]bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT server_id FROM member_servers WHERE user_id=$1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	set := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set, err
+}
+
+// ResourceTables are the tables whose rows belong to one server, by the
+// name they have in routes.
+var ResourceTables = map[string]string{
+	"sites": "sites", "databases": "databases", "database-users": "database_users",
+	"backups": "backups", "cron": "cron_jobs", "jobs": "jobs",
+}
+
+// ResourceServer returns the server a site, database, database user,
+// backup, cron job or job is on; nil for a backup whose server is gone.
+func (s *Store) ResourceServer(ctx context.Context, accountID int64, kind string, id int64) (*int64, error) {
+	table, ok := ResourceTables[kind]
+	if !ok {
+		return nil, errors.New("unknown resource " + kind)
+	}
+	var serverID *int64
+	err := s.db.QueryRow(ctx, `SELECT server_id FROM `+table+` WHERE user_id=$1 AND id=$2`, accountID, id).Scan(&serverID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return serverID, err
 }
 
 // RemoveMember deletes a member's user: it only ever worked on the team's

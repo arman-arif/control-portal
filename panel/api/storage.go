@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -240,6 +241,14 @@ func (a *API) handleListDestinationBackups(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		internalError(w, err)
 		return
+	}
+	mine, err := a.memberServers(r)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if mine != nil {
+		backups = slices.DeleteFunc(backups, func(b store.Backup) bool { return b.ServerID == nil || !mine[*b.ServerID] })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"backups": backups})
 }

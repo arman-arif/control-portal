@@ -13,12 +13,80 @@ export const roleHelp = {
 
 const selectClass = 'rounded-md border border-slate-300 px-2 py-1.5 text-sm shadow-sm'
 
-function InviteForm({ roles, onInvited }) {
+// ServerPicker chooses all servers (null) or some of them (a list of ids).
+function ServerPicker({ servers, value, onChange }) {
+  const toggle = (id) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id])
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={value === null} onChange={(e) => onChange(e.target.checked ? null : [])} />
+        All servers, including ones added later
+      </label>
+      {value !== null && (
+        <div className="ml-6 space-y-1">
+          {servers.length === 0 && <p className="text-slate-500">There are no servers yet.</p>}
+          {servers.map((s) => (
+            <label key={s.id} className="flex items-center gap-2">
+              <input type="checkbox" checked={value.includes(s.id)} onChange={() => toggle(s.id)} />
+              {s.name}
+            </label>
+          ))}
+          {servers.length > 0 && value.length === 0 && <p className="text-amber-700">With none chosen, they see no servers.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function serversLabel(m, servers) {
+  if (m.all_servers) return 'all servers'
+  const names = servers.filter((s) => m.server_ids.includes(s.id)).map((s) => s.name)
+  return names.length === 0 ? 'no servers' : names.length <= 2 ? names.join(', ') : `${names.length} servers`
+}
+
+// MemberServers shows a member's servers, and lets the owner change them.
+function MemberServers({ member, servers, canEdit, onSave }) {
+  const [value, setValue] = useState(undefined) // undefined while not editing
+  if (member.role === 'owner' || member.role === 'admin' || !canEdit) {
+    return <span className="text-xs text-slate-500">{serversLabel(member, servers)}</span>
+  }
+  if (value === undefined) {
+    return (
+      <button
+        className="text-xs text-indigo-600 hover:underline"
+        onClick={() => setValue(member.all_servers ? null : member.server_ids)}
+      >
+        {serversLabel(member, servers)}
+      </button>
+    )
+  }
+  return (
+    <div className="order-last w-full space-y-2 rounded-md bg-slate-50 p-3">
+      <ServerPicker servers={servers} value={value} onChange={setValue} />
+      <div className="flex gap-2">
+        <Button
+          onClick={async () => {
+            await onSave(value)
+            setValue(undefined)
+          }}
+        >
+          Save
+        </Button>
+        <Button variant="secondary" onClick={() => setValue(undefined)}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function InviteForm({ roles, servers, onInvited }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('developer')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(null)
+  const [serverIds, setServerIds] = useState(null)
 
   return (
     <div className="space-y-3">
@@ -29,7 +97,7 @@ function InviteForm({ roles, onInvited }) {
           setError('')
           setBusy(true)
           try {
-            setSent(await api.createInvite(email, role))
+            setSent(await api.createInvite(email, role, role === 'admin' ? null : serverIds))
             setEmail('')
             onInvited()
           } catch (err) {
@@ -58,6 +126,7 @@ function InviteForm({ roles, onInvited }) {
         </Button>
       </form>
       <p className="text-sm text-slate-500">{roleHelp[role]}</p>
+      {role !== 'admin' && <ServerPicker servers={servers} value={serverIds} onChange={setServerIds} />}
       <ErrorNote>{error}</ErrorNote>
       {sent && (
         <div className="space-y-2 rounded-md bg-slate-50 p-3 text-sm text-slate-700">
@@ -84,6 +153,10 @@ export function TeamCard() {
     api.team().then(setTeam, (err) => setError(err.message))
   }, [])
   useEffect(load, [load])
+  const [servers, setServers] = useState([])
+  useEffect(() => {
+    api.servers().then(setServers, () => {})
+  }, [])
 
   const act = async (fn) => {
     setError('')
@@ -117,6 +190,12 @@ export function TeamCard() {
                 <span className={`text-xs ${m.two_factor ? 'text-emerald-700' : 'text-amber-700'}`}>
                   {m.two_factor ? 'two-factor on' : 'no two-factor'}
                 </span>
+                <MemberServers
+                  member={m}
+                  servers={servers}
+                  canEdit={owner}
+                  onSave={(ids) => act(() => api.setMemberServers(m.id, ids))}
+                />
                 <span className="ml-auto flex items-center gap-3">
                   {owner && m.role !== 'owner' ? (
                     <>
@@ -145,7 +224,7 @@ export function TeamCard() {
           </ul>
           {owner && (
             <>
-              <InviteForm roles={team.roles} onInvited={load} />
+              <InviteForm roles={team.roles} servers={servers} onInvited={load} />
               {team.invites.length > 0 && (
                 <div>
                   <h3 className="text-sm font-medium text-slate-700">Waiting to join</h3>

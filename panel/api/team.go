@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -58,6 +59,8 @@ func (a *API) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email"`
 		Role  string `json:"role"`
+		// ServerIDs limits the person to these servers; null is all.
+		ServerIDs []int64 `json:"server_ids"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -71,6 +74,10 @@ func (a *API) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "choose a role: admin, developer or viewer")
 		return
 	}
+	if in.Role == "admin" && in.ServerIDs != nil {
+		writeError(w, http.StatusBadRequest, "admins have all servers; choose developer or viewer to limit them")
+		return
+	}
 	if _, _, err := a.store.UserByEmail(r.Context(), email); err == nil {
 		writeError(w, http.StatusConflict, "this address already has a Keel login; a person can be on one team")
 		return
@@ -80,7 +87,7 @@ func (a *API) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := newToken()
 	u := userFrom(r)
-	inv, err := a.store.CreateInvite(r.Context(), accountID(r), email, in.Role, hashToken(tok), u.ID, time.Now().Add(inviteTTL))
+	inv, err := a.store.CreateInvite(r.Context(), accountID(r), email, in.Role, in.ServerIDs, hashToken(tok), u.ID, time.Now().Add(inviteTTL))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -133,22 +140,50 @@ func (a *API) handleSetMemberRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "member not found")
 		return
 	}
+	// Either or both: a new role, and the servers (null in "server_ids"
+	// lifts the limit).
 	var in struct {
-		Role string `json:"role"`
+		Role      *string         `json:"role"`
+		ServerIDs json.RawMessage `json:"server_ids"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if !slices.Contains(memberRoles, in.Role) {
-		writeError(w, http.StatusBadRequest, "choose a role: admin, developer or viewer")
+	if in.Role == nil && in.ServerIDs == nil {
+		writeError(w, http.StatusBadRequest, "give a role or server_ids")
 		return
 	}
-	if err := a.store.SetMemberRole(r.Context(), accountID(r), id, in.Role); isNotFound(err) {
-		writeError(w, http.StatusNotFound, "member not found")
-		return
-	} else if err != nil {
-		internalError(w, err)
-		return
+	if in.Role != nil {
+		if !slices.Contains(memberRoles, *in.Role) {
+			writeError(w, http.StatusBadRequest, "choose a role: admin, developer or viewer")
+			return
+		}
+		if err := a.store.SetMemberRole(r.Context(), accountID(r), id, *in.Role); isNotFound(err) {
+			writeError(w, http.StatusNotFound, "member not found")
+			return
+		} else if err != nil {
+			internalError(w, err)
+			return
+		}
+	}
+	if in.ServerIDs != nil {
+		var ids []int64 // stays nil for JSON null
+		if err := json.Unmarshal(in.ServerIDs, &ids); err != nil {
+			writeError(w, http.StatusBadRequest, "server_ids is a list of server ids, or null for all servers")
+			return
+		}
+		err := a.store.SetMemberServers(r.Context(), accountID(r), id, ids)
+		switch {
+		case isNotFound(err):
+			writeError(w, http.StatusNotFound, "member not found")
+			return
+		case errors.Is(err, store.ErrAdminAllServers):
+			writeError(w, http.StatusBadRequest, "admins have all servers; make them a developer or viewer to limit them")
+			return
+		case err != nil:
+			internalError(w, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
