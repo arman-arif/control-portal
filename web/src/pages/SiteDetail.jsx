@@ -5,7 +5,7 @@ import { usePolling } from '../usePolling.js'
 import { useAuth } from '../App.jsx'
 import { Button, Card, ErrorNote, Field, Spinner, StatusDot } from '../components/ui.jsx'
 import { JobLog, JobStatus, jobLabel } from '../components/Jobs.jsx'
-import { SiteStatus, parseNames, sitePending } from '../components/Sites.jsx'
+import { SiteStatus, isApp, parseNames, sitePending, siteTypeLabel } from '../components/Sites.jsx'
 import { DeploymentsTab } from '../components/Deploy.jsx'
 import { EnvTab } from '../components/EnvEditor.jsx'
 import { SiteBackupsTab } from '../components/Backups.jsx'
@@ -103,14 +103,26 @@ export default function SiteDetail() {
                 </a>
                 {site.aliases.length > 0 && <span className="text-slate-500"> · {site.aliases.join(', ')}</span>}
               </dd>
-              <dt className="text-slate-500">PHP</dt>
-              <dd>{site.php_version}</dd>
+              <dt className="text-slate-500">Type</dt>
+              <dd>{siteTypeLabel(site)}</dd>
+              {isApp(site.type) && (
+                <>
+                  <dt className="text-slate-500">App address</dt>
+                  <dd>
+                    <span className="font-mono">127.0.0.1:{site.port}</span>
+                    <span className="block text-xs text-slate-500">
+                      Your app must listen here; Nginx passes every request to it. Workers and the deploy script get the port as{' '}
+                      <code className="font-mono">$KEEL_PORT</code>.
+                    </span>
+                  </dd>
+                </>
+              )}
               <dt className="text-slate-500">System user</dt>
               <dd className="font-mono">{site.system_user}</dd>
               <dt className="text-slate-500">Site folder</dt>
               <dd className="font-mono break-all">{site.dir}</dd>
               <dt className="text-slate-500">Web root</dt>
-              <dd className="font-mono break-all">{site.root}</dd>
+              <dd className="font-mono break-all">{isApp(site.type) && !site.web_dir ? <span className="font-sans text-slate-500">None</span> : site.root}</dd>
             </dl>
           </Card>
 
@@ -241,6 +253,7 @@ function SettingsCard({ site, inventory, onSaved }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const isPHP = site.type === 'php'
   const versions = [...new Set([...(inventory?.php ?? []), site.php_version])].sort()
   const changed = php !== site.php_version || webDir !== site.web_dir || parseNames(aliases).join(',') !== site.aliases.join(',')
 
@@ -249,7 +262,9 @@ function SettingsCard({ site, inventory, onSaved }) {
     setError('')
     setBusy(true)
     try {
-      await api.updateSite(site.id, { php_version: php, aliases: parseNames(aliases), web_dir: webDir })
+      const body = { aliases: parseNames(aliases), web_dir: webDir }
+      if (isPHP) body.php_version = php
+      await api.updateSite(site.id, body)
       onSaved()
     } catch (err) {
       setError(err.message)
@@ -262,23 +277,30 @@ function SettingsCard({ site, inventory, onSaved }) {
     <Card>
       <form onSubmit={save} className="space-y-4 px-5 py-4">
         <h2 className="font-medium">Settings</h2>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <label className="block">
-            <span className="mb-1 block text-sm font-medium text-slate-700">PHP version</span>
-            <select
-              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
-              value={php}
-              onChange={(e) => setPhp(e.target.value)}
-            >
-              {versions.map((v) => (
-                <option key={v} value={v}>
-                  PHP {v}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className={`grid gap-4 ${isPHP ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+          {isPHP && (
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-slate-700">PHP version</span>
+              <select
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
+                value={php}
+                onChange={(e) => setPhp(e.target.value)}
+              >
+                {versions.map((v) => (
+                  <option key={v} value={v}>
+                    PHP {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <Field label="Aliases" placeholder="www.example.com" value={aliases} onChange={(e) => setAliases(e.target.value)} />
-          <Field label="Web directory" placeholder="public" value={webDir} onChange={(e) => setWebDir(e.target.value)} />
+          <Field
+            label={isApp(site.type) ? 'Web directory (optional)' : 'Web directory'}
+            placeholder={isPHP ? 'public' : isApp(site.type) ? 'none' : 'the site folder'}
+            value={webDir}
+            onChange={(e) => setWebDir(e.target.value)}
+          />
         </div>
         <ErrorNote>{error}</ErrorNote>
         <Button type="submit" disabled={busy || !changed || site.status === 'deleting'}>
@@ -311,7 +333,7 @@ function DeleteCard({ site, onDeleted }) {
       <form onSubmit={remove} className="space-y-3 px-5 py-4">
         <h2 className="font-medium text-red-700">Delete site</h2>
         <p className="text-sm text-slate-600">
-          Removes the site's Nginx config and PHP-FPM pool, so the server stops serving it. The files in {site.dir} stay unless you choose
+          Removes the site's Nginx config{site.type === 'php' ? ' and PHP-FPM pool' : ''}, so the server stops serving it. The files in {site.dir} stay unless you choose
           otherwise. Backups of the site are kept; find them on the server's Backups tab.
         </p>
         <label className="flex items-center gap-2 text-sm">

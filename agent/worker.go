@@ -65,11 +65,10 @@ func workerLogPath(user string, id int64, process int) string {
 func workerScript(s protocol.Site, w protocol.Worker) []byte {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n# Managed by Keel: changes made here are overwritten.\n")
-	for _, kv := range []string{
+	for _, kv := range append([]string{
 		"HOME=" + s.HomeDir(), "USER=" + s.SystemUser, "LOGNAME=" + s.SystemUser,
-		"PATH=" + phpShimDir(s.PHPVersion) + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"LANG=C.UTF-8", "KEEL_DOMAIN=" + s.Domain, "KEEL_SITE_DIR=" + s.Dir(),
-	} {
+		"PATH=" + sitePath(s), "LANG=C.UTF-8",
+	}, siteVars(s)...) {
 		k, v, _ := strings.Cut(kv, "=")
 		fmt.Fprintf(&b, "export %s='%s'\n", k, v)
 	}
@@ -223,6 +222,12 @@ func workerSync(ctx context.Context, p protocol.WorkerSync) protocol.JobResult {
 	}
 	if err := os.MkdirAll(rooted(workerLogDir), 0o750); err != nil {
 		return protocol.JobResult{Error: err.Error()}
+	}
+	// The scripts put the site's PHP first on PATH.
+	if s.PHPVersion != "" && len(p.Workers) > 0 {
+		if err := ensurePHPShim(s.PHPVersion); err != nil {
+			return protocol.JobResult{Error: err.Error()}
+		}
 	}
 	keep := map[string]bool{}
 	for _, w := range p.Workers {

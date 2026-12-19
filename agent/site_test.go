@@ -171,6 +171,111 @@ func TestSiteCreate(t *testing.T) {
 	}
 }
 
+func TestStaticSite(t *testing.T) {
+	f := newFakeSystem(t)
+	s := protocol.Site{Domain: "docs.example.com", SystemUser: "k_docs_example_com", Type: protocol.SiteStatic, WebDir: "dist"}
+	// No PHP on the server at all.
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); !res.OK {
+		t.Fatalf("apply: %+v", res)
+	}
+	for _, cmd := range f.commands {
+		if strings.Contains(cmd, "php") {
+			t.Errorf("ran %q for a static site", cmd)
+		}
+	}
+	if index := f.read("/home/k_docs_example_com/docs.example.com/dist/index.html"); !strings.Contains(index, "docs.example.com is ready") || strings.Contains(index, "<?") {
+		t.Fatalf("index.html = %q", index)
+	}
+	if f.exists("/home/k_docs_example_com/docs.example.com/dist/index.php") || f.exists("/etc/php/8.3/fpm/pool.d/keel-docs.example.com.conf") {
+		t.Fatal("a static site got PHP files")
+	}
+	vhost := f.read("/etc/nginx/sites-available/keel-docs.example.com.conf")
+	for _, want := range []string{"root /home/k_docs_example_com/docs.example.com/dist;", "index index.html;", "try_files $uri $uri/ $uri.html =404;", "error_page 404 /404.html;"} {
+		if !strings.Contains(vhost, want) {
+			t.Errorf("vhost misses %q:\n%s", want, vhost)
+		}
+	}
+	for _, not := range []string{"fastcgi", "php", "proxy_pass"} {
+		if strings.Contains(vhost, not) {
+			t.Errorf("vhost has %q:\n%s", not, vhost)
+		}
+	}
+	if f.exists(proxyMapPath) {
+		t.Fatal("a static site wrote the proxy map")
+	}
+}
+
+func TestAppSite(t *testing.T) {
+	f := newFakeSystem(t)
+	s := protocol.Site{Domain: "app.example.com", SystemUser: "k_app_example_com", Type: protocol.SiteNode, Port: 20007}
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); !res.OK {
+		t.Fatalf("apply: %+v", res)
+	}
+	// The app's folder is made, with nothing in it for Nginx to serve.
+	entries, err := os.ReadDir(f.root + "/home/k_app_example_com/app.example.com")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("site folder: %v, %v", entries, err)
+	}
+	vhost := f.read("/etc/nginx/sites-available/keel-app.example.com.conf")
+	for _, want := range []string{"proxy_pass http://127.0.0.1:20007;", "proxy_set_header Connection $keel_connection;", "proxy_set_header X-Forwarded-Proto $scheme;", "acme-challenge"} {
+		if !strings.Contains(vhost, want) {
+			t.Errorf("vhost misses %q:\n%s", want, vhost)
+		}
+	}
+	// Without a web directory no file of the app can be fetched.
+	for _, not := range []string{"fastcgi", "try_files", "/home/", "favicon"} {
+		if strings.Contains(vhost, not) {
+			t.Errorf("vhost has %q:\n%s", not, vhost)
+		}
+	}
+	if m := f.read(proxyMapPath); !strings.Contains(m, "map $http_upgrade $keel_connection") {
+		t.Fatalf("proxy map = %q", m)
+	}
+
+	// A web directory is served for file names only, with the app behind it.
+	s.WebDir = "public"
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); !res.OK {
+		t.Fatalf("update: %+v", res)
+	}
+	vhost = f.read("/etc/nginx/sites-available/keel-app.example.com.conf")
+	for _, want := range []string{"root /home/k_app_example_com/app.example.com/public;", "try_files $uri @app;", "location @app {"} {
+		if !strings.Contains(vhost, want) {
+			t.Errorf("vhost misses %q:\n%s", want, vhost)
+		}
+	}
+	if strings.Count(vhost, "proxy_pass http://127.0.0.1:20007;") != 2 {
+		t.Errorf("vhost:\n%s", vhost)
+	}
+	if entries, _ := os.ReadDir(f.root + "/home/k_app_example_com/app.example.com/public"); len(entries) != 0 {
+		t.Fatalf("an app got a placeholder page: %v", entries)
+	}
+
+	// Over HTTPS the app is behind the 443 block only.
+	s.SSL, s.ACME = true, &protocol.ACME{Email: "ops@example.com"}
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0", Certbot: "2.9.0"})); !res.OK {
+		t.Fatalf("ssl: %+v", res)
+	}
+	vhost = f.read("/etc/nginx/sites-available/keel-app.example.com.conf")
+	if before, _, _ := strings.Cut(vhost, "listen 443"); strings.Contains(before, "proxy_pass") || !strings.Contains(vhost, "return 301 https://") {
+		t.Errorf("vhost:\n%s", vhost)
+	}
+}
+
+func TestSiteCommandEnv(t *testing.T) {
+	php := strings.Join(userEnv(testSite()), "\n")
+	if !strings.Contains(php, "PATH=/usr/local/lib/keel/php8.3:/usr/local/sbin") || !strings.Contains(php, "KEEL_PHP=/usr/bin/php8.3") || strings.Contains(php, "KEEL_PORT") {
+		t.Errorf("PHP site env:\n%s", php)
+	}
+	app := strings.Join(userEnv(protocol.Site{Domain: "app.example.com", SystemUser: "k_app", Type: protocol.SiteNode, Port: 20007}), "\n")
+	if !strings.Contains(app, "PATH=/usr/local/sbin") || !strings.Contains(app, "KEEL_PORT=20007") || strings.Contains(app, "KEEL_PHP") {
+		t.Errorf("app env:\n%s", app)
+	}
+	script := string(workerScript(protocol.Site{Domain: "app.example.com", SystemUser: "k_app", Type: protocol.SiteNode, Port: 20007}, protocol.Worker{ID: 1, Command: "node worker.js"}))
+	if !strings.Contains(script, "export KEEL_PORT='20007'") || !strings.Contains(script, "export PATH='/usr/local/sbin:") {
+		t.Errorf("worker script:\n%s", script)
+	}
+}
+
 func TestSiteApplyAgainKeepsFiles(t *testing.T) {
 	f := newFakeSystem(t)
 	s := testSite()

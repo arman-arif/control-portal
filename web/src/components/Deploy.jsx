@@ -277,7 +277,19 @@ function ScriptCard({ site, onChange }) {
         <h2 className="font-medium">Deploy script</h2>
         <p className="text-sm text-slate-600">
           Runs with <code className="font-mono">bash -e</code> as {site.system_user} in {site.dir}, after the code is checked out. Your{' '}
-          <code className="font-mono">.env</code> file is left alone. <code className="font-mono">php</code> is PHP {site.php_version}.
+          <code className="font-mono">.env</code> file is left alone.
+          {site.type === 'php' && (
+            <>
+              {' '}
+              <code className="font-mono">php</code> is PHP {site.php_version}.
+            </>
+          )}
+          {site.port > 0 && (
+            <>
+              {' '}
+              <code className="font-mono">$KEEL_PORT</code> is the app's port, {site.port}.
+            </>
+          )}
         </p>
         <textarea
           aria-label="Deploy script"

@@ -63,6 +63,44 @@ func TestSiteValidate(t *testing.T) {
 	}
 }
 
+func TestSiteTypes(t *testing.T) {
+	base := Site{Domain: "example.com", SystemUser: "k_example_com"}
+	with := func(change func(*Site)) Site { s := base; change(&s); return s }
+	good := []Site{
+		with(func(s *Site) { s.PHPVersion = "8.3" }),
+		with(func(s *Site) { s.Type, s.PHPVersion = SitePHP, "8.3" }),
+		with(func(s *Site) { s.Type, s.WebDir = SiteStatic, "dist" }),
+		with(func(s *Site) { s.Type, s.Port = SiteNode, AppPortMin }),
+		with(func(s *Site) { s.Type, s.Port, s.WebDir = SitePython, AppPortMax, "static" }),
+	}
+	for _, s := range good {
+		if err := s.Validate(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+	bad := []Site{
+		with(func(s *Site) { s.Type = "ruby" }),
+		with(func(s *Site) { s.Type = SiteStatic; s.PHPVersion = "8.3" }),
+		with(func(s *Site) { s.Type = SiteStatic; s.Port = AppPortMin }),
+		with(func(s *Site) { s.PHPVersion, s.Port = "8.3", AppPortMin }),
+		with(func(s *Site) { s.Type = SiteNode }),
+		with(func(s *Site) { s.Type, s.Port = SiteNode, 80 }),
+		with(func(s *Site) { s.Type, s.Port = SiteNode, AppPortMax+1 }),
+		with(func(s *Site) { s.Type, s.Port, s.PHPVersion = SitePython, AppPortMin, "8.3" }),
+	}
+	for _, s := range bad {
+		if err := s.Validate(); err == nil {
+			t.Errorf("%+v: no error", s)
+		}
+	}
+	if (Site{}).Kind() != SitePHP || (Site{}).IsApp() || !(Site{Type: SitePython}).IsApp() || (Site{Type: SiteStatic}).IsApp() {
+		t.Fatal("Kind or IsApp is wrong")
+	}
+	if DefaultDeployScript("") != DefaultDeployScriptV1 || strings.Contains(DefaultDeployScript(SiteStatic), "composer") {
+		t.Fatal("default deploy scripts are wrong")
+	}
+}
+
 func TestSitePaths(t *testing.T) {
 	s := Site{Domain: "example.com", SystemUser: "k_example_com", WebDir: "public"}
 	if s.Dir() != "/home/k_example_com/example.com" || s.Root() != "/home/k_example_com/example.com/public" {

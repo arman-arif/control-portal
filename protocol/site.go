@@ -28,8 +28,16 @@ type Site struct {
 	Domain     string   `json:"domain"`
 	Aliases    []string `json:"aliases"`
 	SystemUser string   `json:"system_user"`
-	WebDir     string   `json:"web_dir"` // relative to the site directory; "" serves the directory itself
-	PHPVersion string   `json:"php_version"`
+	// Type is one of SiteTypes; empty means PHP, which is all older panels
+	// and agents know.
+	Type string `json:"type,omitempty"`
+	// WebDir is relative to the site directory. For a PHP or static site ""
+	// serves the directory itself; for an app, "" serves no files at all.
+	WebDir     string `json:"web_dir"`
+	PHPVersion string `json:"php_version"` // PHP sites only
+	// Port is where an app listens on 127.0.0.1, for Nginx to pass requests
+	// to. The panel picks it, one per app on a server.
+	Port int `json:"port,omitempty"`
 	// DeleteFiles, for site.delete only, also removes the system user and its
 	// home directory with the site's files.
 	DeleteFiles bool `json:"delete_files,omitempty"`
@@ -60,6 +68,37 @@ func (a ACME) Validate() error {
 }
 
 const MaxAliases = 20
+
+// Site types. A PHP site runs in PHP-FPM, a static site is only files, and
+// Node.js and Python sites are apps: a process of the site user that Nginx
+// passes requests to.
+const (
+	SitePHP    = "php"
+	SiteStatic = "static"
+	SiteNode   = "node"
+	SitePython = "python"
+)
+
+var SiteTypes = []string{SitePHP, SiteStatic, SiteNode, SitePython}
+
+// App ports are below the range Linux picks outgoing ports from.
+const (
+	AppPortMin = 20000
+	AppPortMax = 29999
+)
+
+// Kind is the site's type, with the default filled in.
+func (s Site) Kind() string {
+	if s.Type == "" {
+		return SitePHP
+	}
+	return s.Type
+}
+
+// IsApp reports whether the site is a process behind Nginx.
+func (s Site) IsApp() bool { return IsAppType(s.Kind()) }
+
+func IsAppType(t string) bool { return t == SiteNode || t == SitePython }
 
 var (
 	domainLabel   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -127,8 +166,22 @@ func (s Site) Validate() error {
 	if err := ValidateWebDir(s.WebDir); err != nil {
 		return err
 	}
-	if !slices.Contains(PHPVersions, s.PHPVersion) {
-		return fmt.Errorf("PHP version must be one of %v", PHPVersions)
+	if !slices.Contains(SiteTypes, s.Kind()) {
+		return fmt.Errorf("site type must be one of %v", SiteTypes)
+	}
+	if s.Kind() == SitePHP {
+		if !slices.Contains(PHPVersions, s.PHPVersion) {
+			return fmt.Errorf("PHP version must be one of %v", PHPVersions)
+		}
+	} else if s.PHPVersion != "" {
+		return fmt.Errorf("a %s site has no PHP version", s.Kind())
+	}
+	if s.IsApp() {
+		if s.Port < AppPortMin || s.Port > AppPortMax {
+			return fmt.Errorf("an app's port must be between %d and %d", AppPortMin, AppPortMax)
+		}
+	} else if s.Port != 0 {
+		return fmt.Errorf("a %s site has no port", s.Kind())
 	}
 	if s.SSL {
 		if s.ACME == nil {

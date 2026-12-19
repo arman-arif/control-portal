@@ -40,6 +40,17 @@ fi
 `
 )
 
+// DefaultDeployScript is what a site of the given type runs after a checkout
+// until its owner writes their own.
+func DefaultDeployScript(siteType string) string {
+	if siteType == "" || siteType == SitePHP {
+		return DefaultDeployScriptV1
+	}
+	return `# Runs as the site user in the site folder, after the new code is checked out.
+# Any failing command stops the deploy. Add your install and build commands here.
+`
+}
+
 // Deploy is the params of a site.deploy job.
 type Deploy struct {
 	Site           Site   `json:"site"`
