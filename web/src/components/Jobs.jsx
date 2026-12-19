@@ -44,6 +44,20 @@ export function jobLabel(action, params) {
     return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
   }
   if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
+  if (action === 'firewall.install') return 'Install UFW'
+  if (action === 'firewall.change') {
+    const r = params?.rule
+    switch (params?.op) {
+      case 'add':
+        return `Firewall: ${r?.action} ${r?.direction} ${r?.port}${r?.proto !== 'any' ? `/${r?.proto}` : ''}${r?.from ? ` from ${r.from}` : ''}`
+      case 'delete':
+        return `Firewall: delete rule ${params.raw}`
+      case 'default':
+        return `Firewall: ${params.policy} incoming by default`
+      default:
+        return params?.op === 'enable' ? 'Turn the firewall on' : 'Turn the firewall off'
+    }
+  }
   if (action === 'server.root_tools') return params?.enabled ? 'Turn on root tools' : 'Turn off root tools'
   if (action === 'backup.create') {
     return params?.site ? `Back up ${params.site.domain}` : `Back up database ${params?.databases?.[0] ?? ''}`.trim()

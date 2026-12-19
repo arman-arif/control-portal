@@ -176,6 +176,9 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/cron/{id}", a.requireUser(a.handleUpdateCron))
 	mux.Handle("DELETE /api/cron/{id}", a.requireUser(a.handleDeleteCron))
 	mux.Handle("POST /api/cron/{id}/run", a.requireUser(a.handleRunCron))
+	mux.Handle("GET /api/servers/{id}/firewall", a.requireUser(a.handleGetFirewall))
+	mux.Handle("POST /api/servers/{id}/firewall", a.requireUser(a.handleChangeFirewall))
+	mux.Handle("POST /api/servers/{id}/firewall/install", a.requireUser(a.handleInstallFirewall))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 

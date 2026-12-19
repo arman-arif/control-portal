@@ -24,5 +24,5 @@ export function usePolling(load, interval, key) {
     return () => clearInterval(t)
   }, [refresh, interval, key])
 
-  return { data, error, refresh }
+  return { data, error, refresh, setData }
 }
