@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,20 +100,27 @@ type Provider interface {
 type Client struct {
 	HTTP            *http.Client
 	DigitalOceanAPI string
+	HetznerAPI      string
+	VultrAPI        string
 }
 
 func New() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second}, DigitalOceanAPI: "https://api.digitalocean.com"}
+	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second}, DigitalOceanAPI: "https://api.digitalocean.com",
+		HetznerAPI: "https://api.hetzner.cloud", VultrAPI: "https://api.vultr.com"}
 }
 
 // Names lists the providers in display order.
-func (c *Client) Names() []string { return []string{"digitalocean"} }
+func (c *Client) Names() []string { return []string{"digitalocean", "hetzner", "vultr"} }
 
 // Provider returns the provider with that name.
 func (c *Client) Provider(name string) (Provider, bool) {
 	switch name {
 	case "digitalocean":
 		return &digitalOcean{http: c.HTTP, api: c.DigitalOceanAPI}, true
+	case "hetzner":
+		return &hetzner{http: c.HTTP, api: c.HetznerAPI}, true
+	case "vultr":
+		return &vultr{http: c.HTTP, api: c.VultrAPI}, true
 	}
 	return nil, false
 }
@@ -124,6 +132,12 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
+
+// isNotFoundAPI reports whether a provider answered that the thing is gone.
+func isNotFoundAPI(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+}
 
 // doJSON sends a request with an optional JSON body and decodes a JSON
 // answer. message picks the error text out of a failed answer's body.
