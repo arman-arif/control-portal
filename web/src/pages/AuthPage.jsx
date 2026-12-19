@@ -11,6 +11,7 @@ export default function AuthPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [methods, setMethods] = useState(null) // the password was right; a second step is needed
 
   useEffect(() => {
     api
@@ -18,6 +19,7 @@ export default function AuthPage() {
       .then((s) => {
         setStatus(s)
         if (s.needs_setup) setMode('signup')
+        if (s.pending_2fa?.length) setMethods(s.pending_2fa)
       })
       .catch(() => setStatus({ signup_open: false, needs_setup: false }))
   }, [])
@@ -27,8 +29,13 @@ export default function AuthPage() {
     setError('')
     setBusy(true)
     try {
-      const user = mode === 'signup' ? await api.signup(email, password) : await api.login(email, password)
-      setUser(user)
+      const res = mode === 'signup' ? await api.signup(email, password) : await api.login(email, password)
+      if (res.two_factor) {
+        setMethods(res.two_factor)
+        setPassword('')
+      } else {
+        setUser(res)
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -41,6 +48,21 @@ export default function AuthPage() {
       <div className="flex min-h-screen items-center justify-center">
         <Spinner />
       </div>
+    )
+  }
+
+  if (methods) {
+    return (
+      <Shell>
+        <SecondStep
+          methods={methods}
+          onDone={setUser}
+          onRestart={() => {
+            api.logout().catch(() => {})
+            setMethods(null)
+          }}
+        />
+      </Shell>
     )
   }
 
@@ -87,5 +109,92 @@ export default function AuthPage() {
         )}
       </div>
     </div>
+  )
+}
+
+function Shell({ children }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="w-full max-w-sm">
+        <div className="mb-6 flex items-center justify-center gap-2 text-xl font-semibold tracking-tight">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">K</span>
+          Keel
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+const methodText = {
+  totp: { title: 'Code from your authenticator app', label: '6-digit code', hint: '123456', mode: 'numeric' },
+  recovery: { title: 'Recovery code', label: 'One of your recovery codes', hint: 'abcde-fghjk', mode: 'text' },
+}
+
+// SecondStep finishes a login with one of the user's second factors.
+function SecondStep({ methods, onDone, onRestart }) {
+  const [method, setMethod] = useState(methods[0])
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const text = methodText[method]
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      onDone(await api.secondFactor(method, code))
+    } catch (err) {
+      setError(err.message)
+      setCode('')
+      if (/log in again|expired/.test(err.message)) setTimeout(onRestart, 1500)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h1 className="text-lg font-semibold">Two-factor login</h1>
+      <p className="mt-1 text-sm text-slate-500">{text.title}</p>
+      <form onSubmit={submit} className="mt-5 space-y-4">
+        <Field
+          label={text.label}
+          autoComplete="one-time-code"
+          inputMode={text.mode}
+          autoFocus
+          required
+          placeholder={text.hint}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+        <ErrorNote>{error}</ErrorNote>
+        <Button type="submit" disabled={busy} className="w-full">
+          {busy && <Spinner />}
+          Continue
+        </Button>
+      </form>
+      <div className="mt-4 space-y-1 text-center text-sm">
+        {methods
+          .filter((m) => m !== method)
+          .map((m) => (
+            <button
+              key={m}
+              className="block w-full text-indigo-600 hover:underline"
+              onClick={() => {
+                setMethod(m)
+                setCode('')
+                setError('')
+              }}
+            >
+              Use {methodText[m].title.toLowerCase()} instead
+            </button>
+          ))}
+        <button className="block w-full text-slate-500 hover:underline" onClick={onRestart}>
+          Start over
+        </button>
+      </div>
+    </Card>
   )
 }

@@ -57,6 +57,9 @@ func TestBackupSchedules(t *testing.T) {
 	if v.NextRun.Hour() != hour || !v.NextRun.After(time.Now()) || v.NextRun.After(time.Now().Add(time.Hour)) {
 		t.Fatalf("next run %s for hour %d", v.NextRun, hour)
 	}
+	// Times below count from half an hour after the first slot, not from
+	// the clock, so a run a minute later never crosses into the next slot.
+	base := v.NextRun.Add(30 * time.Minute)
 
 	// Run the scheduler as if days had passed. A made-by-hand backup first:
 	// retention never touches it.
@@ -82,7 +85,7 @@ func TestBackupSchedules(t *testing.T) {
 	ctx := context.Background()
 	day := 24 * time.Hour
 	for i := 1; i <= 3; i++ {
-		now := time.Now().Add(time.Duration(i) * day)
+		now := base.Add(time.Duration(i-1) * day)
 		a.runSchedules(ctx, now)
 		a.runSchedules(ctx, now.Add(time.Minute)) // the same slot doesn't run twice
 		job := finish()
@@ -124,7 +127,7 @@ func TestBackupSchedules(t *testing.T) {
 	// An offline server is skipped, with the reason.
 	agent.conn.CloseNow()
 	eventually(t, func() bool { return !a.hub.Online(sid) })
-	a.runSchedules(ctx, time.Now().Add(4*day))
+	a.runSchedules(ctx, base.Add(3*day))
 	c.do("GET", schedule, nil, &v)
 	if v.LastResult != "skipped: the server was offline" {
 		t.Fatalf("offline: %q", v.LastResult)

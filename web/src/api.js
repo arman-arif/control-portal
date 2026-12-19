@@ -64,6 +64,12 @@ export const api = {
   signup: (email, password) => request('POST', '/api/auth/signup', { email, password }),
   login: (email, password) => request('POST', '/api/auth/login', { email, password }),
   logout: () => request('POST', '/api/auth/logout'),
+  secondFactor: (method, code) => request('POST', '/api/auth/2fa', { method, code }),
+  twoFactor: () => request('GET', '/api/account/2fa'),
+  setupTOTP: (password) => request('POST', '/api/account/2fa/totp', { password }),
+  confirmTOTP: (code) => request('POST', '/api/account/2fa/totp/confirm', { code }),
+  disableTOTP: (password) => request('POST', '/api/account/2fa/totp/disable', { password }),
+  newRecoveryCodes: (password) => request('POST', '/api/account/2fa/recovery', { password }),
 
   audit: ({ actor = '', before = 0 } = {}) =>
     request('GET', `/api/audit?${actor ? `actor=${actor}&` : ''}${before ? `before=${before}` : ''}`),
