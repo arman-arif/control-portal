@@ -289,11 +289,37 @@ func runDeploy(ctx context.Context, send sendFunc, id string, d protocol.Deploy)
 			return nil
 		}},
 	)
+	if d.RestartWorker > 0 {
+		steps = append(steps, step{title: "restart the app", fn: func(ctx context.Context, out io.Writer) error {
+			return restartAfterDeploy(ctx, out, s, d.RestartWorker)
+		}})
+	}
 	res := runSteps(ctx, send, id, steps)
 	if result.Commit != "" {
 		res.Result, _ = json.Marshal(result)
 	}
 	return res
+}
+
+// restartAfterDeploy restarts the site's app process so it runs the new
+// code. An app Supervisor doesn't know (stopped or deleted since the deploy
+// was queued) is left alone.
+func restartAfterDeploy(ctx context.Context, out io.Writer, s protocol.Site, worker int64) error {
+	if !haveSupervisor() {
+		fmt.Fprintln(out, "Supervisor is not installed, so there is no app to restart")
+		return nil
+	}
+	name := protocol.WorkerProgram(s.SystemUser, worker)
+	res, err := supervisorctl(ctx, "restart", name+":*")
+	io.WriteString(out, res)
+	if strings.Contains(res, "no such") {
+		fmt.Fprintln(out, "the app is not running under Supervisor, so nothing was restarted")
+		return nil
+	}
+	if err != nil || strings.Contains(res, "ERROR") {
+		return errors.New("the new code is in place, but the app did not restart: " + firstLineOf(res))
+	}
+	return nil
 }
 
 // ensurePHPShim makes /usr/local/lib/keel/phpX.Y/php run that PHP version.

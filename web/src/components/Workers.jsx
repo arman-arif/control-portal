@@ -13,6 +13,19 @@ const presets = [
   { label: 'Custom', name: '', command: '', stop_wait: 10 },
 ]
 
+// Start commands for an app's web process, by site type. The process gets
+// the site's port as PORT and must listen on 127.0.0.1.
+const appPresets = {
+  node: [
+    { label: 'Next.js', command: 'npx next start -H 127.0.0.1 -p $PORT' },
+    { label: 'Nest.js', command: 'node dist/main.js' },
+    { label: 'Nuxt', command: 'node .output/server/index.mjs' },
+    { label: 'npm start', command: 'npm start' },
+  ],
+  python: [],
+}
+const isAppSite = (site) => site.type === 'node' || site.type === 'python'
+
 const blank = { name: '', command: '', directory: '', processes: 1, stop_wait: 10 }
 
 const stateClass = (state) =>
@@ -24,7 +37,8 @@ const stateClass = (state) =>
         ? 'bg-red-100 text-red-700'
         : 'bg-slate-100 text-slate-600'
 
-function WorkerForm({ initial, isNew, onSave, onCancel }) {
+// With app set, the form is for the site's web process: one process, no name.
+function WorkerForm({ initial, isNew, app, site, onSave, onCancel }) {
   const [form, setForm] = useState(initial)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -45,7 +59,16 @@ function WorkerForm({ initial, isNew, onSave, onCancel }) {
         }
       }}
     >
-      {isNew && (
+      {app && (appPresets[site.type] ?? []).length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {appPresets[site.type].map((p) => (
+            <Button key={p.label} type="button" variant="secondary" onClick={() => setForm({ ...form, command: p.command })}>
+              {p.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      {isNew && !app && site.type === 'php' && (
         <div className="flex flex-wrap gap-2">
           {presets.map((p) => (
             <Button
@@ -60,7 +83,7 @@ function WorkerForm({ initial, isNew, onSave, onCancel }) {
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Name" required maxLength={60} value={form.name} onChange={set('name')} />
+        {!app && <Field label="Name" required maxLength={60} value={form.name} onChange={set('name')} />}
         <Field
           label="Folder inside the site (optional)"
           placeholder="current"
@@ -68,9 +91,15 @@ function WorkerForm({ initial, isNew, onSave, onCancel }) {
           onChange={set('directory')}
         />
       </div>
-      <Field label="Command" required placeholder="php artisan queue:work" value={form.command} onChange={set('command')} />
+      <Field
+        label={app ? 'Start command' : 'Command'}
+        required
+        placeholder={app ? 'npm start' : 'php artisan queue:work'}
+        value={form.command}
+        onChange={set('command')}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Processes" type="number" min={1} max={16} required value={form.processes} onChange={set('processes')} />
+        {!app && <Field label="Processes" type="number" min={1} max={16} required value={form.processes} onChange={set('processes')} />}
         <Field
           label="Seconds to finish work when stopping"
           type="number"
@@ -82,13 +111,20 @@ function WorkerForm({ initial, isNew, onSave, onCancel }) {
         />
       </div>
       <p className="text-sm text-slate-500">
-        The command runs as the site's user, as typed in a shell, and is started again whenever it exits. Saving restarts it.
+        {app ? (
+          <>
+            The command runs as the site's user in the site's folder and is started again whenever it exits. It must listen on 127.0.0.1
+            at the port in <code className="font-mono">$PORT</code> ({site.port}). Saving restarts it, and so does every deploy.
+          </>
+        ) : (
+          "The command runs as the site's user, as typed in a shell, and is started again whenever it exits. Saving restarts it."
+        )}
       </p>
       <ErrorNote>{error}</ErrorNote>
       <div className="flex gap-2">
         <Button type="submit" disabled={busy}>
           {busy && <Spinner />}
-          {isNew ? 'Add and start' : 'Save'}
+          {isNew ? (app ? 'Save and start' : 'Add and start') : 'Save'}
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel
@@ -170,17 +206,28 @@ export function WorkersTab({ site, online }) {
     return <Card className="p-6">{loadError ? <ErrorNote>{loadError.message}</ErrorNote> : <Spinner />}</Card>
   }
   const logWorker = data.workers.find((w) => w.id === logOf)
+  const appSite = isAppSite(site)
+  const appProcess = data.workers.find((w) => w.kind === 'app')
+  // The app's own process comes first.
+  const workers = [...data.workers].sort((a, b) => (b.kind === 'app') - (a.kind === 'app'))
   return (
     <Card className="space-y-4 p-5">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="font-medium">Workers</h2>
+          <h2 className="font-medium">{appSite ? 'App and workers' : 'Workers'}</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Long-running commands, such as queue workers, kept running by Supervisor as {site.system_user}.
+            {appSite
+              ? `The app's own process, and other long-running commands such as queue workers, kept running by Supervisor as ${site.system_user}.`
+              : `Long-running commands, such as queue workers, kept running by Supervisor as ${site.system_user}.`}
           </p>
         </div>
+        {canEdit && data.supervisor && editing === null && appSite && !appProcess && (
+          <Button disabled={!online} onClick={() => setEditing('app')}>
+            Set start command
+          </Button>
+        )}
         {canEdit && data.supervisor && editing === null && (
-          <Button disabled={!online} onClick={() => setEditing('new')}>
+          <Button variant={appSite && !appProcess ? 'secondary' : undefined} disabled={!online} onClick={() => setEditing('new')}>
             Add worker
           </Button>
         )}
@@ -201,6 +248,7 @@ export function WorkersTab({ site, online }) {
       {editing === 'new' && (
         <WorkerForm
           isNew
+          site={site}
           initial={blank}
           onCancel={() => setEditing(null)}
           onSave={async (form) => {
@@ -210,14 +258,35 @@ export function WorkersTab({ site, online }) {
           }}
         />
       )}
-      {data.workers.length === 0 && editing === null && data.supervisor && (
+      {editing === 'app' && (
+        <WorkerForm
+          isNew
+          app
+          site={site}
+          initial={blank}
+          onCancel={() => setEditing(null)}
+          onSave={async (form) => {
+            await api.createWorker(site.id, { ...form, kind: 'app', name: 'App', processes: 1 })
+            setEditing(null)
+            refresh()
+          }}
+        />
+      )}
+      {appSite && !appProcess && editing === null && data.supervisor && (
+        <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          This app has no start command yet, so nothing answers on its port and visitors get an error page.
+        </p>
+      )}
+      {data.workers.length === 0 && editing === null && data.supervisor && !appSite && (
         <p className="text-sm text-slate-500">No workers yet.</p>
       )}
       <ul className="divide-y divide-slate-100">
-        {data.workers.map((w) =>
+        {workers.map((w) =>
           editing === w.id ? (
             <li key={w.id} className="py-3">
               <WorkerForm
+                app={w.kind === 'app'}
+                site={site}
                 initial={body(w)}
                 onCancel={() => setEditing(null)}
                 onSave={async (form) => {
@@ -232,6 +301,9 @@ export function WorkersTab({ site, online }) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-slate-900">{w.name}</span>
+                  {w.kind === 'app' && (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">port {site.port}</span>
+                  )}
                   {!w.enabled ? (
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">stopped</span>
                   ) : (
@@ -289,7 +361,11 @@ export function WorkersTab({ site, online }) {
                     className="text-red-600 hover:underline"
                     disabled={!online}
                     onClick={() =>
-                      confirm(`Delete the worker ${w.name}? Its processes are stopped.`) && act(() => api.deleteWorker(w.id))
+                      confirm(
+                        w.kind === 'app'
+                          ? 'Delete the start command? The app is stopped and visitors get an error page.'
+                          : `Delete the worker ${w.name}? Its processes are stopped.`,
+                      ) && act(() => api.deleteWorker(w.id))
                     }
                   >
                     Delete

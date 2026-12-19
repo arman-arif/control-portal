@@ -208,7 +208,11 @@ func TestStaticSite(t *testing.T) {
 func TestAppSite(t *testing.T) {
 	f := newFakeSystem(t)
 	s := protocol.Site{Domain: "app.example.com", SystemUser: "k_app_example_com", Type: protocol.SiteNode, Port: 20007}
-	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); !res.OK {
+	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); res.OK || !strings.Contains(res.Error, "Node.js is not installed") {
+		t.Fatalf("without Node.js: %+v", res)
+	}
+	node := protocol.Inventory{Nginx: "1.24.0", NodeJS: "22.11.0", Certbot: "2.9.0"}
+	if res := f.run(siteApplySteps(s, node)); !res.OK {
 		t.Fatalf("apply: %+v", res)
 	}
 	// The app's folder is made, with nothing in it for Nginx to serve.
@@ -234,7 +238,7 @@ func TestAppSite(t *testing.T) {
 
 	// A web directory is served for file names only, with the app behind it.
 	s.WebDir = "public"
-	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0"})); !res.OK {
+	if res := f.run(siteApplySteps(s, node)); !res.OK {
 		t.Fatalf("update: %+v", res)
 	}
 	vhost = f.read("/etc/nginx/sites-available/keel-app.example.com.conf")
@@ -252,7 +256,7 @@ func TestAppSite(t *testing.T) {
 
 	// Over HTTPS the app is behind the 443 block only.
 	s.SSL, s.ACME = true, &protocol.ACME{Email: "ops@example.com"}
-	if res := f.run(siteApplySteps(s, protocol.Inventory{Nginx: "1.24.0", Certbot: "2.9.0"})); !res.OK {
+	if res := f.run(siteApplySteps(s, node)); !res.OK {
 		t.Fatalf("ssl: %+v", res)
 	}
 	vhost = f.read("/etc/nginx/sites-available/keel-app.example.com.conf")

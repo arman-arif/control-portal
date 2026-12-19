@@ -294,6 +294,9 @@ func checkSiteStack(s protocol.Site, inv protocol.Inventory) error {
 	if inv.Nginx == "" {
 		return errors.New("Nginx is not installed; install it from the server's Stack tab")
 	}
+	if s.Kind() == protocol.SiteNode && inv.NodeJS == "" {
+		return errors.New("Node.js is not installed; install it from the server's Stack tab")
+	}
 	if s.Kind() == protocol.SitePHP && !slices.Contains(inv.PHP, s.PHPVersion) {
 		return fmt.Errorf("PHP %s is not installed; install it from the server's Stack tab", s.PHPVersion)
 	}

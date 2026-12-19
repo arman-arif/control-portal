@@ -46,10 +46,29 @@ func DefaultDeployScript(siteType string) string {
 	if siteType == "" || siteType == SitePHP {
 		return DefaultDeployScriptV1
 	}
+	if siteType == SiteNode {
+		return DefaultNodeDeployScript
+	}
 	return `# Runs as the site user in the site folder, after the new code is checked out.
 # Any failing command stops the deploy. Add your install and build commands here.
 `
 }
+
+// DefaultNodeDeployScript installs what package.json asks for and runs its
+// build script, if it has one.
+const DefaultNodeDeployScript = `# Runs as the site user in the site folder, after the new code is checked out.
+# Any failing command stops the deploy. Keel restarts the app afterwards.
+
+if [ -f package-lock.json ]; then
+    npm ci
+elif [ -f package.json ]; then
+    npm install
+fi
+
+if [ -f package.json ]; then
+    npm run build --if-present
+fi
+`
 
 // Deploy is the params of a site.deploy job.
 type Deploy struct {
@@ -61,6 +80,9 @@ type Deploy struct {
 	// Token, for an https repository, is a short-lived GitHub App token that
 	// can read it. The panel adds it when the job is sent and never stores it.
 	Token string `json:"token,omitempty"`
+	// RestartWorker is the site's app process, restarted after the script
+	// so the new code runs. Zero when there is none.
+	RestartWorker int64 `json:"restart_worker,omitempty"`
 }
 
 type DeployResult struct {
