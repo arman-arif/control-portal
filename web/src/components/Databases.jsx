@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
-import { Button, Card, CopyBox, ErrorNote, Field, Spinner } from './ui.jsx'
+import { Button, ButtonLink, Card, CopyBox, ErrorNote, Field, Spinner } from './ui.jsx'
 import { SiteStatus as Status } from './Sites.jsx'
 import { DatabaseBackups } from './Backups.jsx'
 
@@ -113,9 +113,17 @@ function DatabaseList({ serverId, online, data, onChange, onPassword }) {
               <Status status={db.status} />
               <span className="text-sm text-slate-500">{db.users.length ? `Used by ${db.users.join(', ')}` : 'No users'}</span>
               {db.status === 'failed' && <span className="w-full text-xs text-red-600">{db.error}</span>}
+              <ButtonLink
+                variant="secondary"
+                className={`ml-auto px-2.5 py-1 text-xs ${db.status === 'active' && online ? '' : 'pointer-events-none opacity-50'}`}
+                to={`/databases/${db.id}`}
+                aria-disabled={db.status !== 'active' || !online}
+              >
+                Browse
+              </ButtonLink>
               <Button
                 variant="secondary"
-                className="ml-auto px-2.5 py-1 text-xs"
+                className="px-2.5 py-1 text-xs"
                 aria-expanded={backupsOf === db.id}
                 onClick={() => setBackupsOf(backupsOf === db.id ? null : db.id)}
               >

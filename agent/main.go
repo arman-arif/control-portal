@@ -319,6 +319,8 @@ func runSession(ctx context.Context, cfg config, client *http.Client) error {
 				res = runUsersJob(ctx, job)
 			case job.Action == protocol.ActionFilesOp:
 				res = runFilesJob(ctx, job)
+			case job.Action == protocol.ActionDBQuery:
+				res = runDBQueryJob(ctx, job)
 			default:
 				res = runServiceJob(ctx, job)
 			}
