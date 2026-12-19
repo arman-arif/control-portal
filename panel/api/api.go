@@ -129,6 +129,7 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("PATCH /api/account/2fa/passkeys/{id}", a.requireUser(a.handleRenamePasskey))
 	mux.Handle("DELETE /api/account/2fa/passkeys/{id}", a.requireUser(a.handleDeletePasskey))
 	mux.Handle("GET /api/team", a.requireUser(a.handleGetTeam))
+	mux.Handle("PUT /api/team/settings", a.requireUser(a.handleTeamSettings))
 	mux.Handle("POST /api/team/invites", a.requireUser(a.handleCreateInvite))
 	mux.Handle("DELETE /api/team/invites/{id}", a.requireUser(a.handleDeleteInvite))
 	mux.Handle("PATCH /api/team/members/{id}", a.requireUser(a.handleSetMemberRole))

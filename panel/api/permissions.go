@@ -102,6 +102,7 @@ var routeCaps = map[string]capability{
 	"POST /api/servers/{id}/files/op":              capSite,
 
 	// The team.
+	"PUT /api/team/settings":        capTeam,
 	"POST /api/team/invites":        capTeam,
 	"DELETE /api/team/invites/{id}": capTeam,
 	"PATCH /api/team/members/{id}":  capTeam,

@@ -67,6 +67,12 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 		}
 		r = setAuditActor(r, u, "")
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
+		// A team that requires two-factor login lets a person without it
+		// do nothing but set it up.
+		if u.Must2FA && r.Pattern != "GET /api/auth/me" && routeKind(r.Pattern) != "account" {
+			writeError(w, http.StatusForbidden, "your team requires two-factor login; set it up first")
+			return
+		}
 		if !a.allow(w, r, routeCap(r)) || !a.withinServers(w, r) {
 			return
 		}

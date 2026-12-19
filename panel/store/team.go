@@ -131,6 +131,9 @@ func (s *Store) AcceptInvite(ctx context.Context, tokenHash []byte, passwordHash
 			return err
 		}
 		u.AccountID, u.Role, u.Limited = inv.AccountID, inv.Role, inv.ServerIDs != nil
+		if err := tx.QueryRow(ctx, `SELECT require_2fa FROM users WHERE id=$1`, inv.AccountID).Scan(&u.Must2FA); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO team_members(user_id, account_id, role, invited_by, all_servers) VALUES ($1, $2, $3, $4, $5)`,
 			u.ID, inv.AccountID, inv.Role, invitedBy, !u.Limited); err != nil {
 			return err
@@ -147,6 +150,27 @@ func (s *Store) SetMemberRole(ctx context.Context, accountID, userID int64, role
 		WHERE account_id=$1 AND user_id=$2`, accountID, userID, role)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	return err
+}
+
+// RequireTwoFactor reports whether an account requires two-factor login.
+func (s *Store) RequireTwoFactor(ctx context.Context, accountID int64) (bool, error) {
+	var on bool
+	err := s.db.QueryRow(ctx, `SELECT require_2fa FROM users WHERE id=$1`, accountID).Scan(&on)
+	return on, err
+}
+
+// ErrNoTwoFactor means the owner has no two-factor login of their own.
+var ErrNoTwoFactor = errors.New("no two-factor login")
+
+// SetRequireTwoFactor turns the requirement on or off. Turning it on needs
+// the owner to have two-factor login, so they can't lock themselves into
+// the setup screen.
+func (s *Store) SetRequireTwoFactor(ctx context.Context, accountID int64, on bool) error {
+	tag, err := s.db.Exec(ctx, `UPDATE users SET require_2fa=$2 WHERE id=$1 AND (NOT $2 OR `+hasMethod+`)`, accountID, on)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNoTwoFactor
 	}
 	return err
 }

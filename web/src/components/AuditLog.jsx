@@ -14,6 +14,7 @@ const labels = {
   'auth.login_recovery': 'Logged in with a recovery code',
   'auth.2fa_email_sent': 'Was emailed a login code',
   'team.joined': 'Joined the team',
+  'PUT /api/team/settings': 'Changed the team\'s two-factor rule',
   'POST /api/team/invites': 'Invited someone to the team',
   'DELETE /api/team/invites/{id}': 'Cancelled an invite',
   'PATCH /api/team/members/{id}': 'Changed a member\'s role or servers',
