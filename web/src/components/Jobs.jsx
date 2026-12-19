@@ -44,6 +44,11 @@ export function jobLabel(action, params) {
     return `Update cron jobs of ${who}${params?.change ? ` (${params.change})` : ''}`
   }
   if (action === 'cron.run') return `Run cron command as ${params?.site?.system_user ?? 'root'}: ${params?.command ?? ''}`
+  if (action === 'ssh.key.add') return `Add SSH key ${params?.comment || params?.fingerprint || ''} to ${params?.user ?? ''}`
+  if (action === 'ssh.key.remove') return `Remove SSH key ${params?.fingerprint ?? ''} from ${params?.user ?? ''}`
+  if (action === 'user.create') return `Create user ${params?.name ?? ''}${params?.sudo ? ' with sudo' : ''}`
+  if (action === 'user.delete') return `Delete user ${params?.name ?? ''}`
+  if (action === 'user.sudo') return `${params?.sudo ? 'Give' : 'Take'} sudo ${params?.sudo ? 'to' : 'from'} ${params?.name ?? ''}`
   if (action === 'firewall.install') return 'Install UFW'
   if (action === 'firewall.change') {
     const r = params?.rule

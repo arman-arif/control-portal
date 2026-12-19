@@ -33,7 +33,7 @@ export function RootToolsCard({ server, onChange }) {
         </span>
       </div>
       <p className="text-sm text-slate-600">
-        Root tools let this panel run cron jobs as root. With them on, anyone who can log in to Keel can run commands as root on{' '}
+        Root tools let this panel run cron jobs as root, manage the SSH keys of root and of users that aren't a site's, and create users with sudo. With them on, anyone who can log in to Keel can run commands as root on{' '}
         {server.name}. Site tools always work without them.
       </p>
       {server.root_tools ? (
