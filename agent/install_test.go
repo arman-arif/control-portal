@@ -252,7 +252,7 @@ func TestInstallFrameworks(t *testing.T) {
 				if strings.Contains(env, "sqlite") || strings.Contains(env, "# DB_") || strings.Count(env, "DB_DATABASE=") != 1 {
 					t.Errorf(".env:\n%s", env)
 				}
-				if !slices.Contains(ran, "php artisan migrate --force --no-interaction") {
+				if !slices.Contains(ran, "/usr/bin/php8.3 artisan migrate --force --no-interaction") {
 					t.Errorf("ran %q", ran)
 				}
 				if strings.Contains(log, secret) {

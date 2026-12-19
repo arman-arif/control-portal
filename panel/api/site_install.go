@@ -23,21 +23,19 @@ type installPlan struct {
 	DBName string // also the database user's name; "" when the app needs no database
 }
 
-// planInstall checks that app can be installed as site p on the server, and
-// picks names for what it needs. It writes the error response itself.
+// planInstall checks that the server has what app needs, and picks names for
+// what it will create. The caller has checked the app and the site's type. It writes the error response itself.
 func (a *API) planInstall(w http.ResponseWriter, r *http.Request, sv store.Server, p protocol.Site, app string) (installPlan, bool) {
-	if !slices.Contains(protocol.Installs, app) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("install must be one of %v", protocol.Installs))
-		return installPlan{}, false
-	}
-	if p.Kind() != protocol.InstallSiteType(app) {
-		writeError(w, http.StatusBadRequest, app+" needs a "+protocol.InstallSiteType(app)+" site")
-		return installPlan{}, false
-	}
 	plan := installPlan{App: app}
 	if _, composer := protocol.ComposerPackages[app]; composer {
 		if inv, ok := a.hub.Inventory(sv.ID); ok && inv.Composer == "" {
 			writeError(w, http.StatusConflict, "Composer is not installed on this server; install it from the Stack tab")
+			return plan, false
+		}
+	}
+	if protocol.InstallStartCommand(app) != "" {
+		if inv, ok := a.hub.Inventory(sv.ID); ok && inv.Supervisor == "" {
+			writeError(w, http.StatusConflict, "Supervisor, which keeps the app running, is not installed on this server; install it from the Stack tab")
 			return plan, false
 		}
 	}
@@ -121,6 +119,21 @@ func (a *API) startInstall(r *http.Request, sv store.Server, site store.Site, pl
 			return store.Job{}, err
 		}
 		p.Database, p.DBUser, p.DBUserID = db.Name, user.Name, user.ID
+	}
+	// An app that runs as a process gets its worker now; the install starts
+	// it once the code is there.
+	if command := protocol.InstallStartCommand(plan.App); command != "" {
+		err := a.store.WithWorkerLock(ctx, site.ID, func(c store.WorkerTx) error {
+			w, err := c.Create(ctx, userID, sv.ID, store.Worker{Kind: store.WorkerApp, Name: "App", Command: command, Processes: 1, StopWait: 10, Enabled: true})
+			if err != nil {
+				return err
+			}
+			p.Start = &protocol.Worker{ID: w.ID, Command: w.Command, Processes: 1, StopWait: w.StopWait, App: true}
+			return nil
+		})
+		if err != nil {
+			return store.Job{}, err
+		}
 	}
 	if err := p.Validate(false); err != nil {
 		return store.Job{}, err

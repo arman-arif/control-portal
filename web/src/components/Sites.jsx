@@ -52,7 +52,39 @@ const installNotes = {
     composer: true,
     text: 'Keel runs composer create-project codeigniter4/appstarter and writes .env for production with the site address. This takes a few minutes.',
   },
+  nextjs: {
+    type: 'node',
+    supervisor: true,
+    text: 'Keel runs create-next-app with its defaults, builds the project and starts it. This takes a few minutes.',
+  },
+  nestjs: {
+    type: 'node',
+    supervisor: true,
+    text: 'Keel runs the Nest CLI to make a new project, installs its packages, builds it and starts it. This takes a few minutes.',
+  },
+  nuxt: {
+    type: 'node',
+    supervisor: true,
+    text: "Keel makes a project from Nuxt's minimal template, builds it and starts it. This takes a few minutes.",
+  },
+  django: {
+    type: 'python',
+    supervisor: true,
+    text: "Keel installs Django and gunicorn into the site's environment, makes a project named config with DEBUG off and this domain allowed, runs the migrations (SQLite) and collects static files into public/static, which Nginx serves.",
+  },
+  flask: {
+    type: 'python',
+    supervisor: true,
+    text: "Keel writes a small app.py and requirements.txt, installs Flask and gunicorn into the site's environment and starts the app.",
+  },
+  fastapi: {
+    type: 'python',
+    supervisor: true,
+    text: "Keel writes a small main.py and requirements.txt, installs FastAPI and uvicorn into the site's environment and starts the app.",
+  },
+  html: { type: 'static', text: 'Keel writes index.html, 404.html and style.css to start from.' },
 }
+const installsFor = (type) => Object.keys(installNotes).filter((id) => (installNotes[id].type ?? 'php') === type)
 
 export const isApp = (type) => type === 'node' || type === 'python'
 export const siteTypeLabel = (site) =>
@@ -134,7 +166,13 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
           ? `${installNames[install]} needs a database: install MySQL or MariaDB from the Stack tab first.`
           : installNotes[install]?.composer && !inventory.composer
             ? `${installNames[install]} is installed with Composer: install Composer from the Stack tab first.`
-            : ''
+            : installNotes[install]?.supervisor && !inventory.supervisor
+              ? 'Supervisor keeps the app running: install it from the Stack tab first.'
+              : type === 'node' && !inventory.nodejs
+                ? 'Install Node.js from the Stack tab first.'
+                : type === 'python' && !inventory.python
+                  ? 'Install Python from the Stack tab first.'
+                  : ''
 
   // Each type starts from its usual web directory.
   const pickType = (next) => {
@@ -203,7 +241,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
             </select>
           </label>
         )}
-        {isPHP && (
+        {installsFor(type).length > 0 && (
           <label className="block">
             <span className="mb-1 block text-sm font-medium text-slate-700">Start with</span>
             <select
@@ -212,9 +250,9 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
               onChange={(e) => setInstall(e.target.value)}
             >
               <option value="">An empty site</option>
-              {Object.entries(installNames).map(([id, name]) => (
+              {installsFor(type).map((id) => (
                 <option key={id} value={id}>
-                  {name}
+                  {installNames[id]}
                 </option>
               ))}
             </select>

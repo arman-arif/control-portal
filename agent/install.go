@@ -57,8 +57,9 @@ func runSiteInstall(ctx context.Context, send sendFunc, id string, raw json.RawM
 		return runSteps(ctx, send, id, wordPressSteps(p))
 	case protocol.InstallLaravel, protocol.InstallSymfony, protocol.InstallCodeIgniter:
 		return runSteps(ctx, send, id, composerSteps(p))
+	default:
+		return runSteps(ctx, send, id, starterSteps(p))
 	}
-	return protocol.JobResult{Error: "unsupported app " + p.App}
 }
 
 // checkFreshSite refuses to install over anything but the placeholder page
@@ -278,7 +279,8 @@ func composerSteps(p protocol.SiteInstall) []step {
 				}))
 			}},
 			step{title: "php artisan migrate", fn: func(ctx context.Context, out io.Writer) error {
-				if _, err := runAsUser(ctx, out, s, s.Dir(), userEnv(s), "php", "artisan", "migrate", "--force", "--no-interaction"); err != nil {
+				// The site's own PHP by its full path: a bare "php" would be looked up on the agent's PATH.
+				if _, err := runAsUser(ctx, out, s, s.Dir(), userEnv(s), "/usr/bin/php"+s.PHPVersion, "artisan", "migrate", "--force", "--no-interaction"); err != nil {
 					return fmt.Errorf("the project is in place, but making its database tables failed: %w", err)
 				}
 				return nil

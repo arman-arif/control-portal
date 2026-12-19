@@ -28,6 +28,13 @@ export const installNames = {
   laravel: 'Laravel',
   symfony: 'Symfony',
   codeigniter: 'CodeIgniter',
+  nextjs: 'Next.js',
+  nestjs: 'Nest.js',
+  nuxt: 'Nuxt',
+  django: 'Django',
+  flask: 'Flask',
+  fastapi: 'FastAPI',
+  html: 'A starter page',
 }
 
 const siteActionLabels = {
