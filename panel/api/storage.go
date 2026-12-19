@@ -51,7 +51,7 @@ func destinationStorage(d store.Destination) *protocol.S3Storage {
 }
 
 func (a *API) handleListDestinations(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListDestinations(r.Context(), userFrom(r).ID)
+	list, err := a.store.ListDestinations(r.Context(), accountID(r))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -74,7 +74,7 @@ func (a *API) handleCreateDestination(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	d, err := a.store.CreateDestination(r.Context(), userFrom(r).ID, store.Destination{
+	d, err := a.store.CreateDestination(r.Context(), accountID(r), store.Destination{
 		Name: name, Endpoint: st.Endpoint, Secure: st.Secure, Region: st.Region, Bucket: st.Bucket,
 		Prefix: st.Prefix, PathStyle: st.PathStyle, AccessKey: st.AccessKey,
 	}, a.cfg.Secrets.Seal([]byte(st.SecretKey)))
@@ -94,7 +94,7 @@ func (a *API) handleDeleteDestination(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "storage not found")
 		return
 	}
-	switch err := a.store.DeleteDestination(r.Context(), userFrom(r).ID, id); {
+	switch err := a.store.DeleteDestination(r.Context(), accountID(r), id); {
 	case errors.Is(err, store.ErrInUse):
 		writeError(w, http.StatusConflict, "this storage still holds backups or a backup schedule uses it; delete those or change the schedule first")
 	case isNotFound(err):
@@ -228,7 +228,7 @@ func (a *API) handleListDestinationBackups(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "storage not found")
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if _, err := a.store.GetDestination(ctx, userID, id); isNotFound(err) {
 		writeError(w, http.StatusNotFound, "storage not found")
 		return

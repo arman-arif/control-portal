@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
+import { can, useAuth } from '../App.jsx'
 import { Button, Card, ErrorNote, Meter, Sparkline, Spinner, StatusDot } from '../components/ui.jsx'
 import InstallSteps from '../components/InstallSteps.jsx'
 import { JobsCard } from '../components/Jobs.jsx'
@@ -22,7 +23,10 @@ export default function ServerDetail() {
   const { data: server, error, refresh: refreshServer } = usePolling(() => api.server(id), 5000, id)
   const { data: stats, refresh: refreshStats } = usePolling(() => api.stats(id), 5000, id)
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = tabs.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
+  const { user } = useAuth()
+  const admin = can(user, 'admin')
+  const shown = tabs.filter((t) => admin || !t.admin)
+  const tab = shown.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
   if (error?.status === 404) {
     return (
@@ -58,9 +62,11 @@ export default function ServerDetail() {
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="text-2xl font-semibold tracking-tight">{server.name}</h1>
           {server.linked && <StatusDot online={server.online} />}
-          <Button variant="danger" className="ml-auto" onClick={remove}>
-            Remove server
-          </Button>
+          {admin && (
+            <Button variant="danger" className="ml-auto" onClick={remove}>
+              Remove server
+            </Button>
+          )}
         </div>
         {server.linked && (
           <p className="mt-1 text-sm text-slate-500">
@@ -71,10 +77,14 @@ export default function ServerDetail() {
       </div>
 
       {!server.linked ? (
-        <PendingInstall serverId={server.id} />
+        admin ? (
+          <PendingInstall serverId={server.id} />
+        ) : (
+          <Card className="p-6 text-sm text-slate-600">This server isn't linked yet. An admin can get its install command.</Card>
+        )
       ) : (
         <>
-          <Tabs current={tab} onChange={(t) => setSearchParams(t === 'overview' ? {} : { tab: t }, { replace: true })} />
+          <Tabs tabs={shown} current={tab} onChange={(t) => setSearchParams(t === 'overview' ? {} : { tab: t }, { replace: true })} />
           {tab === 'overview' && (
             <>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -99,7 +109,7 @@ export default function ServerDetail() {
                 </Card>
               </div>
               <Services serverId={server.id} online={server.online} services={stats?.services ?? []} onChange={refreshStats} />
-              <RootToolsCard server={server} onChange={refreshServer} />
+              {admin && <RootToolsCard server={server} onChange={refreshServer} />}
             </>
           )}
           {tab === 'sites' && <SitesCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
@@ -123,14 +133,14 @@ const tabs = [
   { id: 'databases', label: 'Databases' },
   { id: 'backups', label: 'Backups' },
   { id: 'cron', label: 'Cron' },
-  { id: 'firewall', label: 'Firewall' },
-  { id: 'users', label: 'Users' },
+  { id: 'firewall', label: 'Firewall', admin: true },
+  { id: 'users', label: 'Users', admin: true },
   { id: 'files', label: 'Files' },
   { id: 'stack', label: 'Stack' },
   { id: 'jobs', label: 'Jobs' },
 ]
 
-function Tabs({ current, onChange }) {
+function Tabs({ tabs, current, onChange }) {
   return (
     <div className="flex gap-1 border-b border-slate-200" role="tablist">
       {tabs.map((t) => (

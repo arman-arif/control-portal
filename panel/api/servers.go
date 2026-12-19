@@ -47,7 +47,7 @@ func (a *API) serverFromPath(w http.ResponseWriter, r *http.Request) (store.Serv
 		writeError(w, http.StatusNotFound, "server not found")
 		return store.Server{}, false
 	}
-	sv, err := a.store.GetServer(r.Context(), userFrom(r).ID, id)
+	sv, err := a.store.GetServer(r.Context(), accountID(r), id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "server not found")
 		return sv, false
@@ -59,7 +59,7 @@ func (a *API) serverFromPath(w http.ResponseWriter, r *http.Request) (store.Serv
 }
 
 func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
-	servers, err := a.store.ListServers(r.Context(), userFrom(r).ID)
+	servers, err := a.store.ListServers(r.Context(), accountID(r))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -85,7 +85,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := newToken()
 	expires := time.Now().Add(installTokenTTL)
-	sv, err := a.store.CreateServer(r.Context(), userFrom(r).ID, name, hashToken(tok), expires)
+	sv, err := a.store.CreateServer(r.Context(), accountID(r), name, hashToken(tok), expires)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -109,7 +109,7 @@ func (a *API) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.store.DeleteServer(r.Context(), userFrom(r).ID, sv.ID); err != nil && !isNotFound(err) {
+	if err := a.store.DeleteServer(r.Context(), accountID(r), sv.ID); err != nil && !isNotFound(err) {
 		internalError(w, err)
 		return
 	}
@@ -130,7 +130,7 @@ func (a *API) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := newToken()
 	expires := time.Now().Add(installTokenTTL)
-	if err := a.store.ResetInstallToken(r.Context(), userFrom(r).ID, sv.ID, hashToken(tok), expires); err != nil {
+	if err := a.store.ResetInstallToken(r.Context(), accountID(r), sv.ID, hashToken(tok), expires); err != nil {
 		if isNotFound(err) {
 			writeError(w, http.StatusConflict, "this server is already linked")
 			return

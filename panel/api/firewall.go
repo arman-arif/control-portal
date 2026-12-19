@@ -60,7 +60,7 @@ func (a *API) handleChangeFirewall(w http.ResponseWriter, r *http.Request) {
 	res, err := a.runToolJob(r.Context(), sv.ID, protocol.Job{Action: protocol.ActionFirewallChange, Params: mustJSON(c)})
 	var ae *apiError
 	if err == nil || errors.As(err, &ae) && ae.status == http.StatusUnprocessableEntity {
-		if rerr := a.store.RecordJob(r.Context(), userFrom(r).ID, sv.ID, store.JobRef{}, protocol.ActionFirewallChange, mustJSON(c), res.OK, res.Error); rerr != nil {
+		if rerr := a.store.RecordJob(r.Context(), accountID(r), sv.ID, store.JobRef{}, protocol.ActionFirewallChange, mustJSON(c), res.OK, res.Error); rerr != nil {
 			log.Printf("recording firewall change on server %d: %v", sv.ID, rerr)
 		}
 	}
