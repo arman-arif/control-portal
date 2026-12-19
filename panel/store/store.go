@@ -93,6 +93,9 @@ type User struct {
 	Role      string `json:"role"`
 	// Limited means the user works on chosen servers only (member_servers).
 	Limited bool `json:"limited"`
+	// Must2FA means the team requires two-factor login and the user has
+	// none yet: they can only set it up.
+	Must2FA bool `json:"must_2fa"`
 }
 
 // RoleOwner is the role of a user on their own account.
@@ -102,10 +105,13 @@ const RoleOwner = "owner"
 const userCols = `u.id, u.email, u.created_at,
 	COALESCE((SELECT tm.account_id FROM team_members tm WHERE tm.user_id = u.id), u.id),
 	COALESCE((SELECT tm.role FROM team_members tm WHERE tm.user_id = u.id), 'owner'),
-	COALESCE((SELECT NOT tm.all_servers FROM team_members tm WHERE tm.user_id = u.id), false)`
+	COALESCE((SELECT NOT tm.all_servers FROM team_members tm WHERE tm.user_id = u.id), false),
+	(SELECT acct.require_2fa FROM users acct
+		WHERE acct.id = COALESCE((SELECT tm.account_id FROM team_members tm WHERE tm.user_id = u.id), u.id))
+	AND NOT (SELECT ` + hasMethod + ` FROM users WHERE users.id = u.id)`
 
 func (u *User) dest() []any {
-	return []any{&u.ID, &u.Email, &u.CreatedAt, &u.AccountID, &u.Role, &u.Limited}
+	return []any{&u.ID, &u.Email, &u.CreatedAt, &u.AccountID, &u.Role, &u.Limited, &u.Must2FA}
 }
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {

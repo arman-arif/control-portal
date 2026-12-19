@@ -11,6 +11,7 @@ import SiteDetail from './pages/SiteDetail.jsx'
 import DatabaseBrowser from './pages/DatabaseBrowser.jsx'
 import Settings from './pages/Settings.jsx'
 import InvitePage from './pages/InvitePage.jsx'
+import SetupTwoFactor from './pages/SetupTwoFactor.jsx'
 
 const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
@@ -42,7 +43,9 @@ export default function App() {
     <AuthContext.Provider value={{ user, setUser }}>
       <Routes>
         <Route path="/invite/:token" element={<InvitePage />} />
-        {user ? (
+        {user?.must_2fa ? (
+          <Route path="*" element={<SetupTwoFactor />} />
+        ) : user ? (
           <Route element={<Layout />}>
             <Route path="/" element={<Navigate to="/servers" replace />} />
             <Route path="/servers" element={<Servers />} />

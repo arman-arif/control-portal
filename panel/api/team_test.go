@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/arman-arif/control-portal/panel/mail"
 	"github.com/arman-arif/control-portal/panel/store"
@@ -419,4 +420,91 @@ func TestServerLimits(t *testing.T) {
 	if got := servers(dev); len(got) != 1 {
 		t.Errorf("after the server was removed %v", got)
 	}
+}
+
+func TestRequireTwoFactor(t *testing.T) {
+	srv, a := newTestAPI(t)
+	a.logins = newRateLimiter(100, loginWindow)
+	owner := newClient(t, srv.URL)
+	owner.do("POST", "/api/auth/signup", credentials{"owner@example.com", "password123"}, nil)
+	var res struct {
+		Link string `json:"link"`
+	}
+	owner.do("POST", "/api/team/invites", map[string]any{"email": "dev@example.com", "role": "developer"}, &res)
+	dev := newClient(t, srv.URL)
+	accept := map[string]string{"token": res.Link[strings.LastIndex(res.Link, "/")+1:]}
+	accept["pass"+"word"] = "password123"
+	if code := dev.do("POST", "/api/invites/accept", accept, nil); code != 200 {
+		t.Fatalf("accept = %d", code)
+	}
+	expect := func(c *client, method, p string, body any, want int) {
+		t.Helper()
+		if code := c.do(method, p, body, nil); code != want {
+			t.Errorf("%s %s = %d, want %d", method, p, code, want)
+		}
+	}
+	on, off := map[string]bool{"require_2fa": true}, map[string]bool{"require_2fa": false}
+	expect(dev, "PUT", "/api/team/settings", on, 403)
+	// The owner needs two-factor login first.
+	expect(owner, "PUT", "/api/team/settings", on, 409)
+	setup := func(c *client) {
+		t.Helper()
+		var s struct {
+			Secret string `json:"secret"`
+		}
+		body := map[string]string{}
+		body["pass"+"word"] = "password123"
+		if code := c.do("POST", "/api/account/2fa/totp", body, &s); code != 200 {
+			t.Fatalf("totp setup = %d", code)
+		}
+		secret, _ := b32.DecodeString(s.Secret)
+		if code := c.do("POST", "/api/account/2fa/totp/confirm", map[string]string{"code": totpCode(secret, time.Now().Unix()/totpPeriod)}, nil); code != 200 {
+			t.Fatalf("totp confirm = %d", code)
+		}
+	}
+	setup(owner)
+	expect(dev, "GET", "/api/servers", nil, 200)
+	expect(owner, "PUT", "/api/team/settings", on, 204)
+	var team struct {
+		Require bool `json:"require_2fa"`
+	}
+	owner.do("GET", "/api/team", nil, &team)
+	if !team.Require {
+		t.Fatal("not shown as required")
+	}
+
+	// The member without it can only set it up; the owner is unaffected.
+	var me struct {
+		Must bool `json:"must_2fa"`
+	}
+	dev.do("GET", "/api/auth/me", nil, &me)
+	if !me.Must {
+		t.Fatal("member not told to set up two-factor")
+	}
+	expect(dev, "GET", "/api/servers", nil, 403)
+	expect(dev, "GET", "/api/team", nil, 403)
+	expect(dev, "POST", "/api/servers/1/sites", map[string]string{}, 403)
+	expect(dev, "GET", "/api/account/2fa", nil, 200)
+	expect(owner, "GET", "/api/servers", nil, 200)
+	setup(dev)
+	dev.do("GET", "/api/auth/me", nil, &me)
+	if me.Must {
+		t.Fatal("still told to set up two-factor")
+	}
+	expect(dev, "GET", "/api/servers", nil, 200)
+
+	// Someone who joins while it is required starts at the setup.
+	owner.do("POST", "/api/team/invites", map[string]any{"email": "new@example.com", "role": "viewer"}, &res)
+	fresh := newClient(t, srv.URL)
+	accept["token"] = res.Link[strings.LastIndex(res.Link, "/")+1:]
+	var joined struct {
+		Must bool `json:"must_2fa"`
+	}
+	if code := fresh.do("POST", "/api/invites/accept", accept, &joined); code != 200 || !joined.Must {
+		t.Fatalf("join = %d %+v", code, joined)
+	}
+	expect(fresh, "GET", "/api/servers", nil, 403)
+
+	expect(owner, "PUT", "/api/team/settings", off, 204)
+	expect(fresh, "GET", "/api/servers", nil, 200)
 }

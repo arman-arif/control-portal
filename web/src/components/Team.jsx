@@ -182,6 +182,21 @@ export function TeamCard() {
         <Spinner />
       ) : (
         <>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={team.require_2fa}
+              disabled={!owner}
+              onChange={(e) => act(() => api.setTeamSettings({ require_2fa: e.target.checked }))}
+            />
+            <span>
+              <span className="font-medium text-slate-800">Require two-factor login for everyone</span>
+              <span className="block text-slate-500">
+                Anyone without it can only set it up after logging in, until it is on. You need it on yourself first.
+              </span>
+            </span>
+          </label>
           <ul className="divide-y divide-slate-100 text-sm">
             {team.members.map((m) => (
               <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">

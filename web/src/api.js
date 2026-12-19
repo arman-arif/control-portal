@@ -72,6 +72,7 @@ export const api = {
   deletePasskey: (id, password) => request('DELETE', `/api/account/2fa/passkeys/${id}`, { password }),
   sendLoginEmail: () => request('POST', '/api/auth/2fa/email'),
   team: () => request('GET', '/api/team'),
+  setTeamSettings: (settings) => request('PUT', '/api/team/settings', settings),
   createInvite: (email, role, serverIds) => request('POST', '/api/team/invites', { email, role, server_ids: serverIds }),
   setMemberServers: (id, serverIds) => request('PATCH', `/api/team/members/${id}`, { server_ids: serverIds }),
   deleteInvite: (id) => request('DELETE', `/api/team/invites/${id}`),

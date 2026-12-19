@@ -48,7 +48,29 @@ func (a *API) handleGetTeam(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"members": members, "invites": invites, "roles": memberRoles})
+	require, err := a.store.RequireTwoFactor(r.Context(), accountID(r))
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": members, "invites": invites, "roles": memberRoles, "require_2fa": require})
+}
+
+func (a *API) handleTeamSettings(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Require2FA bool `json:"require_2fa"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := a.store.SetRequireTwoFactor(r.Context(), accountID(r), in.Require2FA); errors.Is(err, store.ErrNoTwoFactor) {
+		writeError(w, http.StatusConflict, "turn on two-factor login for yourself first (Settings, Security)")
+		return
+	} else if err != nil {
+		internalError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) inviteLink(token string) string {
