@@ -10,6 +10,7 @@ import { SitesCard } from '../components/Sites.jsx'
 import { DatabasesCard } from '../components/Databases.jsx'
 import { ServerBackupsCard } from '../components/Backups.jsx'
 import { CronCard } from '../components/Cron.jsx'
+import { FirewallCard } from '../components/Firewall.jsx'
 import { RootToolsCard } from '../components/RootTools.jsx'
 import { formatBytes, formatUptime, percent, timeAgo } from '../format.js'
 
@@ -103,6 +104,7 @@ export default function ServerDetail() {
           {tab === 'databases' && <DatabasesCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
           {tab === 'backups' && <ServerBackupsCard serverId={server.id} online={server.online} />}
           {tab === 'cron' && <CronCard serverId={server.id} online={server.online} />}
+          {tab === 'firewall' && <FirewallCard serverId={server.id} online={server.online} />}
           {tab === 'stack' && <StackCard serverId={server.id} online={server.online} inventory={stats?.inventory} />}
           {tab === 'jobs' && <JobsCard serverId={server.id} online={server.online} />}
         </>
@@ -117,6 +119,7 @@ const tabs = [
   { id: 'databases', label: 'Databases' },
   { id: 'backups', label: 'Backups' },
   { id: 'cron', label: 'Cron' },
+  { id: 'firewall', label: 'Firewall' },
   { id: 'stack', label: 'Stack' },
   { id: 'jobs', label: 'Jobs' },
 ]
