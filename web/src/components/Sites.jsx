@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from './ui.jsx'
+import { installNames } from './Jobs.jsx'
 
 const statusStyles = {
   creating: 'bg-indigo-50 text-indigo-700',
@@ -92,6 +93,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
   const navigate = useNavigate()
   const phpVersions = inventory?.php ?? []
   const [type, setType] = useState('php')
+  const [install, setInstall] = useState('')
   const [domain, setDomain] = useState('')
   const [aliases, setAliases] = useState('')
   const [webDir, setWebDir] = useState('public')
@@ -99,6 +101,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const isPHP = type === 'php'
+  const noDatabase = !!inventory && !inventory.mysql && !inventory.mariadb
 
   const missing = !inventory
     ? ''
@@ -106,11 +109,14 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
       ? 'Install Nginx from the Stack tab first.'
       : isPHP && phpVersions.length === 0
         ? 'Install a PHP version from the Stack tab first, or pick another type.'
-        : ''
+        : install === 'wordpress' && noDatabase
+          ? 'WordPress needs a database: install MySQL or MariaDB from the Stack tab first.'
+          : ''
 
   // Each type starts from its usual web directory.
   const pickType = (next) => {
     setType(next)
+    setInstall('')
     setWebDir(next === 'php' ? 'public' : '')
   }
 
@@ -121,6 +127,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
     try {
       const body = { domain: domain.trim(), type, aliases: parseNames(aliases), web_dir: webDir }
       if (isPHP) body.php_version = php
+      if (install) body.install = install
       const res = await api.createSite(serverId, body)
       onCreated()
       navigate(`/sites/${res.site.id}`)
@@ -173,13 +180,38 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
             </select>
           </label>
         )}
-        <Field
-          label={isApp(type) ? 'Web directory (optional)' : 'Web directory'}
-          placeholder={isPHP ? 'public' : isApp(type) ? 'none' : 'the site folder'}
-          value={webDir}
-          onChange={(e) => setWebDir(e.target.value)}
-        />
+        {isPHP && (
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">Start with</span>
+            <select
+              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
+              value={install}
+              onChange={(e) => setInstall(e.target.value)}
+            >
+              <option value="">An empty site</option>
+              {Object.entries(installNames).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {install !== 'wordpress' && (
+          <Field
+            label={isApp(type) ? 'Web directory (optional)' : 'Web directory'}
+            placeholder={isPHP ? 'public' : isApp(type) ? 'none' : 'the site folder'}
+            value={webDir}
+            onChange={(e) => setWebDir(e.target.value)}
+          />
+        )}
       </div>
+      {install === 'wordpress' && (
+        <p className="rounded-md bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+          Keel downloads the latest WordPress from wordpress.org, makes a database and a database user for it, and writes wp-config.php. When
+          the site is ready, open it right away to pick the language and make the admin account: until you do, anyone who finds the site can.
+        </p>
+      )}
       <p className="text-xs text-slate-500">
         {siteTypes.find((t) => t.id === type).hint}{' '}
         {isApp(type)

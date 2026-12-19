@@ -63,6 +63,9 @@ type siteInput struct {
 	Aliases    *[]string `json:"aliases"`
 	WebDir     *string   `json:"web_dir"`
 	PHPVersion *string   `json:"php_version"`
+	// Install, on create only, starts the site with an app in it; one of
+	// protocol.Installs.
+	Install string `json:"install"`
 }
 
 func cleanNames(names []string) []string {
@@ -158,6 +161,9 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	if in.PHPVersion != nil {
 		p.PHPVersion = *in.PHPVersion
 	}
+	if in.Install == protocol.InstallWordPress {
+		p.WebDir = "" // WordPress is served from the site folder itself
+	}
 	p.SystemUser = protocol.SystemUserBase(p.Domain)
 	if err := p.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -165,6 +171,13 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.checkSiteFits(w, r, sv, p, 0) {
 		return
+	}
+	var plan installPlan
+	if in.Install != "" {
+		var ok bool
+		if plan, ok = a.planInstall(w, r, sv, p, in.Install); !ok {
+			return
+		}
 	}
 	userID := accountID(r)
 	site, err := a.store.CreateSite(r.Context(), userID, newSite(sv.ID, p))
@@ -183,7 +196,16 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"site": a.viewSite(site), "job": job})
+	out := map[string]any{"site": a.viewSite(site), "job": job}
+	if plan.App != "" {
+		install, err := a.startInstall(r, sv, site, plan)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		out["install_job"], out["database"] = install, plan.DBName
+	}
+	writeJSON(w, http.StatusAccepted, out)
 }
 
 // newSite is the row for a site that passed Validate. An app's port is picked

@@ -87,6 +87,8 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 			return a.prepareDeploy(ctx, job)
 		case protocol.ActionBackupCreate, protocol.ActionBackupDelete, protocol.ActionBackupRestore:
 			return a.prepareBackupJob(ctx, job)
+		case protocol.ActionSiteInstall:
+			return a.prepareInstall(ctx, job)
 		}
 		return a.prepareJob(ctx, job)
 	}
