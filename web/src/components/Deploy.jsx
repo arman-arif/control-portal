@@ -130,6 +130,41 @@ function RepositoryCard({ site, onChange }) {
   const [busy, setBusy] = useState(false)
   const [secret, setSecret] = useState('')
   const [scan, setScan] = useState(null) // host keys waiting to be confirmed
+  const { data: gitHosts } = usePolling(() => api.gitHosts(), 60000)
+  const connectedHosts = (gitHosts ?? []).filter((h) => h.connected)
+  const [pickFrom, setPickFrom] = useState(null) // provider whose repositories are listed
+  const [hostRepos, setHostRepos] = useState(null)
+  const [connectNote, setConnectNote] = useState('')
+  const openPicker = async (p) => {
+    setPickFrom(p)
+    setHostRepos(null)
+    setError('')
+    try {
+      setHostRepos(await api.gitHostRepos(p))
+    } catch (err) {
+      setError(err.message)
+      setPickFrom(null)
+    }
+  }
+  // Adds the site's key and webhook through the account's connection.
+  const connectRepo = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      const res = await api.connectRepository(site.id)
+      setConnectNote(
+        res.key_added || res.webhook_added
+          ? `Added ${[res.key_added && 'the deploy key', res.webhook_added && 'the webhook'].filter(Boolean).join(' and ')}. Pushes to ${site.branch} now deploy.`
+          : 'The deploy key and webhook were already there.',
+      )
+      onChange()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const canConnect = connectedHosts.some((h) => h.provider === site.repo_provider) && site.repo_host === { gitlab: 'gitlab.com', bitbucket: 'bitbucket.org' }[site.repo_provider]
   const provider = providers[site.repo_provider] ?? providers.github
   const appRepoName = (url) => url.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '')
   const picked = useApp ? appRepos?.find((r) => r.full_name === appRepoName(repo)) : null
@@ -239,6 +274,39 @@ function RepositoryCard({ site, onChange }) {
           )}
           <Field label="Branch" placeholder="main" value={branch} onChange={(e) => setBranch(e.target.value)} />
         </div>
+        {!useApp && connectedHosts.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-600">Or pick from:</span>
+              {connectedHosts.map((h) => (
+                <Button key={h.provider} type="button" variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => openPicker(h.provider)}>
+                  {providers[h.provider].name} ({h.username})
+                </Button>
+              ))}
+            </div>
+            {pickFrom && (
+              <select
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm"
+                aria-label={`${providers[pickFrom].name} repository`}
+                value=""
+                onChange={(e) => {
+                  const r = hostRepos.find((x) => x.ssh_url === e.target.value)
+                  setRepo(r.ssh_url)
+                  if (r.default_branch) setBranch(r.default_branch)
+                  setPickFrom(null)
+                }}
+              >
+                <option value="">{hostRepos ? (hostRepos.length ? 'Pick a repository' : 'No repositories you can administer') : 'Loading…'}</option>
+                {(hostRepos ?? []).map((r) => (
+                  <option key={r.ssh_url} value={r.ssh_url}>
+                    {r.full_name}
+                    {r.private ? ' (private)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         <p className="text-xs text-slate-500">
           {useApp
             ? "Keel gets a short-lived, read-only token for the repository at each deploy. Pushes reach Keel through the app's webhook."
@@ -284,6 +352,19 @@ function RepositoryCard({ site, onChange }) {
 
       {site.repo_url && site.github_installation_id == null && (
         <div className="space-y-5 border-t border-slate-100 px-5 py-4">
+          {ssh && canConnect && (
+            <div className="space-y-2 rounded-md bg-indigo-50 p-3 text-sm text-indigo-900">
+              <p>
+                {provider.name} is connected, so Keel can add the deploy key and the webhook to this repository for you instead of the two
+                steps below.
+              </p>
+              <Button type="button" disabled={busy || !site.deploy_key} onClick={connectRepo}>
+                {busy && <Spinner />}
+                {site.deploy_key ? 'Add key and webhook' : 'Waiting for the deploy key…'}
+              </Button>
+              {connectNote && <p className="text-emerald-800">{connectNote}</p>}
+            </div>
+          )}
           {ssh && (
             <div className="space-y-2">
               <h3 className="text-sm font-medium">1. Deploy key</h3>

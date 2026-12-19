@@ -184,6 +184,13 @@ export const api = {
       installation_id: installationId ?? null,
       host_keys: hostKeys ?? [],
     }),
+  gitHosts: () => request('GET', '/api/git-hosts'),
+  saveGitApp: (provider, clientId, clientSecret) =>
+    request('PUT', `/api/git-hosts/${provider}`, { client_id: clientId, client_secret: clientSecret }),
+  deleteGitHost: (provider) => request('DELETE', `/api/git-hosts/${provider}`),
+  connectGitHost: (provider) => request('POST', `/api/git-hosts/${provider}/connect`),
+  gitHostRepos: (provider, search) => request('GET', `/api/git-hosts/${provider}/repositories?search=${encodeURIComponent(search ?? '')}`),
+  connectRepository: (id) => request('POST', `/api/sites/${id}/repository/connect`),
   scanHostKeys: (id, repoUrl) => request('POST', `/api/sites/${id}/repository/host-keys`, { repo_url: repoUrl }),
   githubApp: () => request('GET', '/api/github-app'),
   githubAppManifest: (organization) => request('POST', '/api/github-app/manifest', { organization }),
