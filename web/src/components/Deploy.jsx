@@ -6,7 +6,40 @@ import { Button, Card, CopyBox, ErrorNote, Field, Spinner } from './ui.jsx'
 import { JobLog, JobStatus } from './Jobs.jsx'
 import { timeAgo } from '../format.js'
 
-const repoLink = (url) => url.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '')
+// The repository's page on its host, from either form of its address.
+const repoLink = (url) => url.replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '')
+
+// Hosts whose SSH keys the agent carries, as protocol.PinnedHost.
+const pinnedHosts = ['github.com', 'gitlab.com', 'bitbucket.org']
+// The host of an SSH address as typed, or '' for https and owner/repo.
+const sshHost = (repo) => repo.trim().match(/^git@([^:]+):/)?.[1] ?? ''
+
+// Where each host keeps deploy keys and webhooks, and what its webhook form asks for.
+const providers = {
+  github: {
+    name: 'GitHub',
+    keys: (link) => `${link}/settings/keys/new`,
+    hooks: (link) => `${link}/settings/hooks/new`,
+    hookHelp: (
+      <>
+        add this payload URL with content type <code className="font-mono">application/json</code>, the secret below, and just the push
+        event
+      </>
+    ),
+  },
+  gitlab: {
+    name: 'GitLab',
+    keys: (link) => `${link}/-/settings/repository`,
+    hooks: (link) => `${link}/-/hooks`,
+    hookHelp: <>add this URL, put the secret below in "Secret token", and tick only "Push events"</>,
+  },
+  bitbucket: {
+    name: 'Bitbucket',
+    keys: (link) => `${link}/admin/access-keys/`,
+    hooks: (link) => `${link}/admin/webhooks`,
+    hookHelp: <>add this URL, put the secret below in "Secret", and keep the "Repository push" trigger</>,
+  },
+}
 
 export function DeploymentsTab({ site, online, onChange }) {
   const { data: deployments, refresh } = usePolling(() => api.deployments(site.id), 2000, site.id)
@@ -96,6 +129,8 @@ function RepositoryCard({ site, onChange }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [secret, setSecret] = useState('')
+  const [scan, setScan] = useState(null) // host keys waiting to be confirmed
+  const provider = providers[site.repo_provider] ?? providers.github
   const appRepoName = (url) => url.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '')
   const picked = useApp ? appRepos?.find((r) => r.full_name === appRepoName(repo)) : null
   const changed =
@@ -113,14 +148,25 @@ function RepositoryCard({ site, onChange }) {
     }
   }
 
-  const save = async (e) => {
-    e.preventDefault()
+  // An SSH host Keel has no keys for must have its keys confirmed, once.
+  const needsHostKeys = () => {
+    const host = sshHost(repo)
+    return !useApp && host && !pinnedHosts.includes(host) && !(host === site.repo_host && site.repo_host_keys?.length > 0)
+  }
+
+  const save = async (e, confirmed) => {
+    e?.preventDefault()
     setError('')
     setBusy(true)
     try {
+      if (!confirmed && needsHostKeys()) {
+        setScan(await api.scanHostKeys(site.id, repo.trim()))
+        return
+      }
       const v = useApp
         ? await api.setRepository(site.id, repo.trim(), branch.trim(), picked?.installation_id ?? site.github_installation_id)
-        : await api.setRepository(site.id, repo.trim(), branch.trim())
+        : await api.setRepository(site.id, repo.trim(), branch.trim(), null, confirmed?.map((k) => k.line))
+      setScan(null)
       setRepo(v.repo_url)
       setBranch(v.branch)
       onChange()
@@ -180,20 +226,60 @@ function RepositoryCard({ site, onChange }) {
               </select>
             </label>
           ) : (
-            <Field label="GitHub repository" placeholder="git@github.com:owner/repo.git" value={repo} onChange={(e) => setRepo(e.target.value)} required />
+            <Field
+              label="Repository"
+              placeholder="git@github.com:owner/repo.git"
+              value={repo}
+              onChange={(e) => {
+                setRepo(e.target.value)
+                setScan(null)
+              }}
+              required
+            />
           )}
           <Field label="Branch" placeholder="main" value={branch} onChange={(e) => setBranch(e.target.value)} />
         </div>
         <p className="text-xs text-slate-500">
           {useApp
             ? "Keel gets a short-lived, read-only token for the repository at each deploy. Pushes reach Keel through the app's webhook."
-            : 'Use the SSH address for a private repository; the server gets its own deploy key for it. An https://github.com address works for public repositories without a key.'}
+            : 'GitHub, GitLab (also your own) or Bitbucket. Use the SSH address (git@host:owner/repo.git) for a private repository; the server gets its own deploy key for it. An https address works for public repositories without a key.'}
         </p>
+        {scan && (
+          <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <p>
+              Keel doesn't know <span className="font-medium">{scan.host}</span>. This is what it showed the server. Compare the fingerprints
+              with the ones its administrator publishes (on GitLab: Help → Instance configuration) before you trust them: a wrong key means
+              someone else is answering for that host.
+            </p>
+            <ul className="space-y-1 font-mono text-xs">
+              {scan.keys.map((k) => (
+                <li key={k.line} className="break-all">
+                  {k.type} {k.fingerprint}
+                </li>
+              ))}
+            </ul>
+            <div className="flex gap-2">
+              <Button type="button" disabled={busy} onClick={() => save(null, scan.keys)}>
+                Trust these keys and save
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setScan(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+        {!scan && site.repo_host_keys?.length > 0 && (
+          <p className="text-xs text-slate-500">
+            Trusted host keys of {site.repo_host}: <span className="font-mono">{site.repo_host_keys.map((k) => k.fingerprint).join(', ')}</span>
+          </p>
+        )}
         <ErrorNote>{error}</ErrorNote>
-        <Button type="submit" disabled={busy || !changed}>
-          {busy && <Spinner />}
-          Save repository
-        </Button>
+        {!scan && (
+          <Button type="submit" disabled={busy || !changed}>
+            {busy && <Spinner />}
+            Save repository
+          </Button>
+        )}
       </form>
 
       {site.repo_url && site.github_installation_id == null && (
@@ -205,8 +291,8 @@ function RepositoryCard({ site, onChange }) {
                 <>
                   <p className="text-sm text-slate-600">
                     In{' '}
-                    <a href={`${repoLink(site.repo_url)}/settings/keys/new`} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
-                      the repository's deploy keys
+                    <a href={provider.keys(repoLink(site.repo_url))} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
+                      the repository's deploy keys on {provider.name}
                     </a>
                     , add this key. Leave write access off.
                   </p>
@@ -223,12 +309,11 @@ function RepositoryCard({ site, onChange }) {
             <h3 className="text-sm font-medium">{ssh ? '2. ' : ''}Deploy on push (optional)</h3>
             <p className="text-sm text-slate-600">
               In{' '}
-              <a href={`${repoLink(site.repo_url)}/settings/hooks/new`} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
+              <a href={provider.hooks(repoLink(site.repo_url))} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
                 the repository's webhooks
               </a>
-              , add this payload URL with content type <code className="font-mono">application/json</code>, the secret below, and just the
-              push event. Pushes to <code className="font-mono">{site.branch}</code> then deploy automatically. GitHub must be able to reach
-              this panel.
+              , {provider.hookHelp}. Pushes to <code className="font-mono">{site.branch}</code> then deploy automatically. {provider.name}{' '}
+              must be able to reach this panel.
             </p>
             <CopyBox text={site.webhook_url} />
             {secret ? (

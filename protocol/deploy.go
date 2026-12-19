@@ -1,9 +1,12 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -102,6 +105,9 @@ type Deploy struct {
 	// Token, for an https repository, is a short-lived GitHub App token that
 	// can read it. The panel adds it when the job is sent and never stores it.
 	Token string `json:"token,omitempty"`
+	// KnownHosts, for an SSH repository on a host whose keys the agent
+	// doesn't carry, are the host keys the site's owner confirmed.
+	KnownHosts string `json:"known_hosts,omitempty"`
 	// RestartWorker is the site's app process, restarted after the script
 	// so the new code runs. Zero when there is none.
 	RestartWorker int64 `json:"restart_worker,omitempty"`
@@ -118,39 +124,138 @@ type DeployKeyResult struct {
 
 var repoPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// NormalizeRepoURL accepts a GitHub repository as git@github.com:owner/repo,
-// https://github.com/owner/repo or owner/repo, with or without .git. SSH is
-// the default: it uses the site's deploy key. The https form works only for
-// public repositories. It returns the URL to clone.
+// Git hosts Keel knows: their SSH host keys are pinned in the agent, and each
+// has its own webhook format.
+const (
+	HostGitHub    = "github.com"
+	HostGitLab    = "gitlab.com"
+	HostBitbucket = "bitbucket.org"
+)
+
+// PinnedHost reports whether the agent carries a host's SSH keys. For any
+// other host, the site's owner confirms the keys in the panel.
+func PinnedHost(host string) bool {
+	return host == HostGitHub || host == HostGitLab || host == HostBitbucket
+}
+
+// maxRepoDepth allows GitLab's nested groups: group/subgroup/.../project.
+const maxRepoDepth = 8
+
+// NormalizeRepoURL accepts a repository as git@host:owner/repo or
+// https://host/owner/repo, with or without .git, and owner/repo alone for
+// GitHub. On GitLab, also self-hosted, the path may have more parts. SSH
+// uses the site's deploy key; https works only for public repositories. It
+// returns the URL to clone.
 func NormalizeRepoURL(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
-	https := strings.HasPrefix(s, GitHubHTTPSPrefix)
+	host, path, https := HostGitHub, s, false
 	switch {
-	case strings.HasPrefix(s, GitHubSSHPrefix):
-		s = strings.TrimPrefix(s, GitHubSSHPrefix)
-	case https:
-		s = strings.TrimPrefix(s, GitHubHTTPSPrefix)
+	case strings.HasPrefix(s, "git@"):
+		var ok bool
+		if host, path, ok = strings.Cut(strings.TrimPrefix(s, "git@"), ":"); !ok {
+			return "", fmt.Errorf("%q is not a repository like git@host:owner/repo.git", raw)
+		}
+	case strings.HasPrefix(s, "https://"):
+		https = true
+		host, path, _ = strings.Cut(strings.TrimPrefix(s, "https://"), "/")
 	case strings.Contains(s, ":") || strings.HasPrefix(s, "/"):
-		return "", errors.New("the repository must be on GitHub, like git@github.com:owner/repo.git")
+		return "", errors.New("give the repository as git@host:owner/repo.git or https://host/owner/repo")
 	}
-	s = strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
-	parts := strings.Split(s, "/")
-	if len(parts) != 2 {
-		return "", fmt.Errorf("%q is not a GitHub repository like owner/repo", raw)
+	if ValidateDomain(host) != nil {
+		return "", fmt.Errorf("%q is not a git host name", host)
+	}
+	path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 || len(parts) > maxRepoDepth || (len(parts) != 2 && (host == HostGitHub || host == HostBitbucket)) {
+		return "", fmt.Errorf("%q is not a repository like owner/repo", raw)
 	}
 	for _, p := range parts {
 		if !repoPart.MatchString(p) || len(p) > maxRepoPartLen || p == "." || p == ".." || strings.HasPrefix(p, "-") {
-			return "", fmt.Errorf("%q is not a GitHub repository like owner/repo", raw)
+			return "", fmt.Errorf("%q is not a repository like owner/repo", raw)
 		}
 	}
 	if https {
-		return GitHubHTTPSPrefix + parts[0] + "/" + parts[1] + ".git", nil
+		return "https://" + host + "/" + path + ".git", nil
 	}
-	return GitHubSSHPrefix + parts[0] + "/" + parts[1] + ".git", nil
+	return "git@" + host + ":" + path + ".git", nil
 }
 
 // RepoUsesSSH reports whether a normalized repository URL needs the deploy key.
-func RepoUsesSSH(url string) bool { return strings.HasPrefix(url, GitHubSSHPrefix) }
+func RepoUsesSSH(url string) bool { return strings.HasPrefix(url, "git@") }
+
+// RepoHost is the host of a normalized repository URL.
+func RepoHost(url string) string {
+	if rest, ok := strings.CutPrefix(url, "git@"); ok {
+		host, _, _ := strings.Cut(rest, ":")
+		return host
+	}
+	host, _, _ := strings.Cut(strings.TrimPrefix(url, "https://"), "/")
+	return host
+}
+
+// Host keys: lines of a known_hosts file, "host type key".
+const MaxHostKeys = 8
+
+var (
+	hostKeyTypes = []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"}
+	hostKeyData  = regexp.MustCompile(`^[A-Za-z0-9+/]{40,1000}={0,2}$`)
+)
+
+// HostKey is one SSH host key, with the fingerprint people compare.
+type HostKey struct {
+	Type        string `json:"type"`
+	Fingerprint string `json:"fingerprint"` // as ssh-keygen -l prints it: SHA256:...
+	Line        string `json:"line"`        // the known_hosts line
+}
+
+// ParseHostKeys reads known_hosts lines for host, as ssh-keyscan prints
+// them, skipping comments. Anything else in the text is an error, so nothing
+// unexpected reaches a known_hosts file.
+func ParseHostKeys(host, text string) ([]HostKey, error) {
+	keys := []HostKey{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) != 3 || f[0] != host || !slices.Contains(hostKeyTypes, f[1]) || !hostKeyData.MatchString(f[2]) {
+			return nil, fmt.Errorf("not a host key line for %s", host)
+		}
+		raw, err := base64.StdEncoding.DecodeString(f[2])
+		if err != nil {
+			return nil, fmt.Errorf("not a host key line for %s", host)
+		}
+		sum := sha256.Sum256(raw)
+		k := HostKey{Type: f[1], Fingerprint: "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), Line: strings.Join(f, " ")}
+		if !slices.ContainsFunc(keys, func(o HostKey) bool { return o.Line == k.Line }) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) > MaxHostKeys {
+		return nil, errors.New("too many host keys")
+	}
+	return keys, nil
+}
+
+// KnownHostsText is the known_hosts file for keys.
+func KnownHostsText(keys []HostKey) string {
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k.Line + "\n")
+	}
+	return b.String()
+}
+
+// ActionHostKeyScan asks a server for the SSH host keys a git host shows it.
+// Direct; params: HostKeyScan; result: []HostKey.
+const ActionHostKeyScan = "site.hostkeys"
+
+type HostKeyScan struct {
+	Host string `json:"host"`
+}
+
+func (p HostKeyScan) Validate() error { return ValidateDomain(p.Host) }
 
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,100}$`)
 
@@ -182,7 +287,22 @@ func (d Deploy) Validate() error {
 	if d.TimeoutMinutes < 1 || d.TimeoutMinutes > MaxDeployTimeout {
 		return fmt.Errorf("the deploy timeout must be 1 to %d minutes", MaxDeployTimeout)
 	}
-	if d.Token != "" && (RepoUsesSSH(d.RepoURL) || !tokenPattern.MatchString(d.Token)) {
+	host := RepoHost(d.RepoURL)
+	switch {
+	case d.KnownHosts == "":
+		if RepoUsesSSH(d.RepoURL) && !PinnedHost(host) {
+			return fmt.Errorf("the host keys of %s were not confirmed", host)
+		}
+	case !RepoUsesSSH(d.RepoURL) || PinnedHost(host):
+		return errors.New("host keys go only with an SSH repository on a host Keel has no keys for")
+	default:
+		if keys, err := ParseHostKeys(host, d.KnownHosts); err != nil {
+			return err
+		} else if len(keys) == 0 || KnownHostsText(keys) != d.KnownHosts {
+			return errors.New("the host keys are not in the form Keel wrote them")
+		}
+	}
+	if d.Token != "" && (RepoUsesSSH(d.RepoURL) || host != HostGitHub || !tokenPattern.MatchString(d.Token)) {
 		return errors.New("a GitHub token goes only with an https repository, and must be letters, digits and underscores")
 	}
 	return nil
