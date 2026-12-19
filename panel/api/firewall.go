@@ -13,7 +13,7 @@ import (
 // The firewall's state lives only on the server: these handlers ask the
 // agent each time, and record changes in the server's job history.
 
-func (a *API) firewallServer(w http.ResponseWriter, r *http.Request) (store.Server, bool) {
+func (a *API) linkedServer(w http.ResponseWriter, r *http.Request) (store.Server, bool) {
 	sv, ok := a.serverFromPath(w, r)
 	if ok && !sv.Linked {
 		writeError(w, http.StatusConflict, "this server is not linked yet")
@@ -32,7 +32,7 @@ func writeFirewallStatus(w http.ResponseWriter, res protocol.JobResult) {
 }
 
 func (a *API) handleGetFirewall(w http.ResponseWriter, r *http.Request) {
-	sv, ok := a.firewallServer(w, r)
+	sv, ok := a.linkedServer(w, r)
 	if !ok {
 		return
 	}
@@ -45,7 +45,7 @@ func (a *API) handleGetFirewall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleChangeFirewall(w http.ResponseWriter, r *http.Request) {
-	sv, ok := a.firewallServer(w, r)
+	sv, ok := a.linkedServer(w, r)
 	if !ok {
 		return
 	}
@@ -72,7 +72,7 @@ func (a *API) handleChangeFirewall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleInstallFirewall(w http.ResponseWriter, r *http.Request) {
-	sv, ok := a.firewallServer(w, r)
+	sv, ok := a.linkedServer(w, r)
 	if !ok {
 		return
 	}

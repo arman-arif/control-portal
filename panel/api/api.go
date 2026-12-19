@@ -179,6 +179,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/servers/{id}/firewall", a.requireUser(a.handleGetFirewall))
 	mux.Handle("POST /api/servers/{id}/firewall", a.requireUser(a.handleChangeFirewall))
 	mux.Handle("POST /api/servers/{id}/firewall/install", a.requireUser(a.handleInstallFirewall))
+	mux.Handle("GET /api/servers/{id}/system-users", a.requireUser(a.handleListServerUsers))
+	mux.Handle("POST /api/servers/{id}/system-users", a.requireUser(a.handleCreateServerUser))
+	mux.Handle("DELETE /api/servers/{id}/system-users/{name}", a.requireUser(a.handleDeleteServerUser))
+	mux.Handle("PUT /api/servers/{id}/system-users/{name}/sudo", a.requireUser(a.handleSetServerUserSudo))
+	mux.Handle("POST /api/servers/{id}/system-users/{name}/keys", a.requireUser(a.handleAddSSHKey))
+	mux.Handle("DELETE /api/servers/{id}/system-users/{name}/keys", a.requireUser(a.handleRemoveSSHKey))
 	mux.Handle("GET /api/servers/{id}/jobs", a.requireUser(a.handleListJobs))
 	mux.Handle("GET /api/jobs/{id}", a.requireUser(a.handleGetJob))
 

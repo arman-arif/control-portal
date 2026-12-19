@@ -312,6 +312,8 @@ func runSession(ctx context.Context, cfg config, client *http.Client) error {
 				res = runCronSync(job)
 			case protocol.IsFirewallAction(job.Action):
 				res = runFirewallJob(ctx, job)
+			case protocol.IsUserAction(job.Action):
+				res = runUsersJob(ctx, job)
 			default:
 				res = runServiceJob(ctx, job)
 			}
