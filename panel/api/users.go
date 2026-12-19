@@ -47,13 +47,13 @@ func (a *API) writeUsers(w http.ResponseWriter, r *http.Request, sv store.Server
 		internalError(w, err)
 		return
 	}
-	user := userFrom(r)
-	sites, err := a.siteUsers(r.Context(), user.ID, sv.ID)
+	account := accountID(r)
+	sites, err := a.siteUsers(r.Context(), account, sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	keel, err := a.store.KeelUsers(r.Context(), user.ID, sv.ID)
+	keel, err := a.store.KeelUsers(r.Context(), account, sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -96,7 +96,7 @@ func (a *API) changeUsers(w http.ResponseWriter, r *http.Request, sv store.Serve
 	res, err := a.runToolJob(r.Context(), sv.ID, protocol.Job{Action: action, Params: mustJSON(params)})
 	var ae *apiError
 	if err == nil || errors.As(err, &ae) && ae.status == http.StatusUnprocessableEntity {
-		if rerr := a.store.RecordJob(r.Context(), userFrom(r).ID, sv.ID, store.JobRef{}, action, mustJSON(history), res.OK, res.Error); rerr != nil {
+		if rerr := a.store.RecordJob(r.Context(), accountID(r), sv.ID, store.JobRef{}, action, mustJSON(history), res.OK, res.Error); rerr != nil {
 			log.Printf("recording %s on server %d: %v", action, sv.ID, rerr)
 		}
 	}
@@ -137,8 +137,8 @@ func (a *API) handleCreateServerUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "creating users needs root tools; turn them on in the server's Overview")
 		return
 	}
-	user := userFrom(r)
-	if keel, err := a.store.KeelUsers(r.Context(), user.ID, sv.ID); err != nil {
+	account := accountID(r)
+	if keel, err := a.store.KeelUsers(r.Context(), account, sv.ID); err != nil {
 		internalError(w, err)
 		return
 	} else if keel[in.Name] {
@@ -147,7 +147,7 @@ func (a *API) handleCreateServerUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// Recorded first, so a user made just as the answer is lost can still
 	// be deleted; a failed create removes the row again.
-	if err := a.store.AddKeelUser(r.Context(), user.ID, sv.ID, in.Name); err != nil {
+	if err := a.store.AddKeelUser(r.Context(), account, sv.ID, in.Name); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -173,7 +173,7 @@ func (a *API) handleDeleteServerUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := a.userAccess(r.Context(), userFrom(r).ID, sv, name, true); err != nil {
+	if _, err := a.userAccess(r.Context(), accountID(r), sv, name, true); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -203,7 +203,7 @@ func (a *API) handleSetServerUserSudo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := a.userAccess(r.Context(), userFrom(r).ID, sv, name, true); err != nil {
+	if _, err := a.userAccess(r.Context(), accountID(r), sv, name, true); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -228,7 +228,7 @@ func (a *API) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	site, err := a.userAccess(r.Context(), userFrom(r).ID, sv, p.User, false)
+	site, err := a.userAccess(r.Context(), accountID(r), sv, p.User, false)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -252,7 +252,7 @@ func (a *API) handleRemoveSSHKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	site, err := a.userAccess(r.Context(), userFrom(r).ID, sv, p.User, false)
+	site, err := a.userAccess(r.Context(), accountID(r), sv, p.User, false)
 	if err != nil {
 		writeAPIError(w, err)
 		return

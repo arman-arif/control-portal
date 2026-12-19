@@ -85,7 +85,7 @@ func (a *API) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request) {
 		action = a.cfg.GitHubWeb + "/organizations/" + org + "/settings/apps/new"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"action":   action + "?state=" + url.QueryEscape(a.manifestState(userFrom(r).ID)),
+		"action":   action + "?state=" + url.QueryEscape(a.manifestState(accountID(r))),
 		"manifest": string(manifest),
 	})
 }
@@ -97,7 +97,7 @@ func (a *API) handleGitHubAppCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings?"+param+"="+url.QueryEscape(value), http.StatusSeeOther)
 	}
 	code, state := r.URL.Query().Get("code"), r.URL.Query().Get("state")
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	if !githubCodePattern.MatchString(code) || !a.checkManifestState(state, userID) {
 		back("github_error", "The link from GitHub was not valid or has expired. Please start again.")
 		return
@@ -138,7 +138,7 @@ func (a *API) githubApp(ctx context.Context, userID int64) (store.GitHubApp, *rs
 }
 
 func (a *API) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
-	app, key, err := a.githubApp(r.Context(), userFrom(r).ID)
+	app, key, err := a.githubApp(r.Context(), accountID(r))
 	if isNotFound(err) {
 		writeJSON(w, http.StatusOK, map[string]any{"configured": false})
 		return
@@ -160,7 +160,7 @@ func (a *API) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
-	if err := a.store.DeleteGitHubApp(r.Context(), userFrom(r).ID); err != nil {
+	if err := a.store.DeleteGitHubApp(r.Context(), accountID(r)); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -201,7 +201,7 @@ func (a *API) appRepos(ctx context.Context, userID int64) ([]appRepo, error) {
 }
 
 func (a *API) handleGitHubAppRepos(w http.ResponseWriter, r *http.Request) {
-	repos, err := a.appRepos(r.Context(), userFrom(r).ID)
+	repos, err := a.appRepos(r.Context(), accountID(r))
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "no GitHub App is set up")
 		return

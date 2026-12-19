@@ -31,7 +31,7 @@ func (a *API) handleListSiteBackups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	backups, err := a.store.ListSiteBackups(ctx, userID, site.ID, backupListLimit)
 	if err != nil {
 		internalError(w, err)
@@ -61,7 +61,7 @@ func (a *API) handleSetSiteBackupDatabases(w http.ResponseWriter, r *http.Reques
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := a.store.SetSiteBackupDatabases(r.Context(), userFrom(r).ID, site.ID, in.DatabaseIDs); isNotFound(err) {
+	if err := a.store.SetSiteBackupDatabases(r.Context(), accountID(r), site.ID, in.DatabaseIDs); isNotFound(err) {
 		writeError(w, http.StatusBadRequest, "pick databases on this site's server")
 		return
 	} else if err != nil {
@@ -184,7 +184,7 @@ func (a *API) handleCreateSiteBackup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	nb, p, err := a.siteBackupPlan(ctx, userID, site)
 	if err != nil {
 		writeBackupError(w, err)
@@ -203,7 +203,7 @@ func (a *API) handleListDatabaseBackups(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	backups, err := a.store.ListDatabaseBackups(r.Context(), userFrom(r).ID, db.ID, backupListLimit)
+	backups, err := a.store.ListDatabaseBackups(r.Context(), accountID(r), db.ID, backupListLimit)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -220,7 +220,7 @@ func (a *API) handleCreateDatabaseBackup(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	nb, err := a.databaseBackupPlan(ctx, userID, db)
 	if err != nil {
 		writeBackupError(w, err)
@@ -242,7 +242,7 @@ func (a *API) handleListServerBackups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "server not found")
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if _, err := a.store.GetServer(ctx, userID, id); isNotFound(err) {
 		writeError(w, http.StatusNotFound, "server not found")
 		return
@@ -264,7 +264,7 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "backup not found")
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	b, err := a.store.GetBackup(ctx, userID, id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "backup not found")
@@ -303,7 +303,7 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 // deleteBucketBackup deletes a backup in a bucket from the panel, so it can
 // be deleted even after its server is gone.
 func (a *API) deleteBucketBackup(w http.ResponseWriter, r *http.Request, b store.Backup) {
-	if err := a.deleteFromBucket(r.Context(), userFrom(r).ID, b); err != nil {
+	if err := a.deleteFromBucket(r.Context(), accountID(r), b); err != nil {
 		writeBackupError(w, err)
 		return
 	}
@@ -353,7 +353,7 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	b, err := a.store.GetBackup(ctx, userID, id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "backup not found")
@@ -447,7 +447,7 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 // or, once that was deleted, a site created again on the same server with the
 // same domain.
 func (a *API) restoreTarget(w http.ResponseWriter, r *http.Request, b store.Backup) (store.Site, bool) {
-	ctx, userID := r.Context(), userFrom(r).ID
+	ctx, userID := r.Context(), accountID(r)
 	if b.SiteID != nil {
 		site, err := a.store.GetSite(ctx, userID, *b.SiteID)
 		if err != nil {

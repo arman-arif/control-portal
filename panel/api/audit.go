@@ -113,7 +113,7 @@ func (a *API) auditMiddleware(next http.Handler) http.Handler {
 		if len(ua) > 300 {
 			ua = ua[:300]
 		}
-		e := store.AuditEntry{AccountID: info.actor.ID, ActorID: &info.actor.ID, ActorEmail: info.actor.Email,
+		e := store.AuditEntry{AccountID: info.actor.AccountID, ActorID: &info.actor.ID, ActorEmail: info.actor.Email,
 			Action: action, Target: target, Status: rec.status, IP: a.clientIP(r), UserAgent: ua}
 		if err := a.store.AddAudit(context.WithoutCancel(r.Context()), e); err != nil {
 			log.Printf("audit log: %v", err)
@@ -136,7 +136,7 @@ func (a *API) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	actor, _ := strconv.ParseInt(q.Get("actor"), 10, 64)
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	accountID := userFrom(r).ID
+	accountID := accountID(r)
 	entries, err := a.store.ListAudit(r.Context(), accountID, store.AuditFilter{ActorID: actor, Before: before, Limit: 50})
 	if err != nil {
 		internalError(w, err)

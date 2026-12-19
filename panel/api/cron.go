@@ -142,7 +142,7 @@ func (a *API) handleListCron(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	jobs, err := a.store.ListCronJobs(r.Context(), userFrom(r).ID, sv.ID)
+	jobs, err := a.store.ListCronJobs(r.Context(), accountID(r), sv.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -159,6 +159,10 @@ func (a *API) handleCreateCron(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// Root's cron is the server's, not a site's.
+	if in.SiteID == nil && !a.allow(w, r, capServer) {
+		return
+	}
 	if err := in.validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -167,9 +171,9 @@ func (a *API) handleCreateCron(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this server is not linked yet")
 		return
 	}
-	user := userFrom(r)
+	account := accountID(r)
 	if in.SiteID != nil {
-		site, err := a.store.GetSite(r.Context(), user.ID, *in.SiteID)
+		site, err := a.store.GetSite(r.Context(), account, *in.SiteID)
 		if isNotFound(err) || err == nil && site.ServerID != sv.ID {
 			writeError(w, http.StatusBadRequest, "that site is not on this server")
 			return
@@ -195,17 +199,17 @@ func (a *API) handleCreateCron(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var err error
-		id, err = c.Create(r.Context(), user.ID, in.SiteID, in.Schedule, in.Command, in.Description, enabled)
+		id, err = c.Create(r.Context(), account, in.SiteID, in.Schedule, in.Command, in.Description, enabled)
 		if err != nil || !enabled {
 			return err
 		}
-		return a.syncCron(r.Context(), c, user.ID, sv.ID, in.SiteID, "create", id)
+		return a.syncCron(r.Context(), c, account, sv.ID, in.SiteID, "create", id)
 	})
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	job, err := a.store.GetCronJob(r.Context(), user.ID, id)
+	job, err := a.store.GetCronJob(r.Context(), account, id)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -220,8 +224,8 @@ func (a *API) cronFromPath(w http.ResponseWriter, r *http.Request) (store.CronJo
 		writeError(w, http.StatusNotFound, "cron job not found")
 		return store.CronJob{}, store.Server{}, false
 	}
-	user := userFrom(r)
-	job, err := a.store.GetCronJob(r.Context(), user.ID, id)
+	account := accountID(r)
+	job, err := a.store.GetCronJob(r.Context(), account, id)
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "cron job not found")
 		return job, store.Server{}, false
@@ -229,7 +233,11 @@ func (a *API) cronFromPath(w http.ResponseWriter, r *http.Request) (store.CronJo
 		internalError(w, err)
 		return job, store.Server{}, false
 	}
-	sv, err := a.store.GetServer(r.Context(), user.ID, job.ServerID)
+	// Root's cron is the server's, not a site's.
+	if job.SiteID == nil && !a.allow(w, r, capServer) {
+		return job, store.Server{}, false
+	}
+	sv, err := a.store.GetServer(r.Context(), account, job.ServerID)
 	if err != nil {
 		internalError(w, err)
 		return job, sv, false
@@ -263,7 +271,7 @@ func (a *API) handleUpdateCron(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := in.Enabled == nil || *in.Enabled
-	user := userFrom(r)
+	account := accountID(r)
 	err := a.store.WithCronLock(r.Context(), sv.ID, func(c store.CronTx) error {
 		if err := c.Update(r.Context(), job.ID, in.Schedule, in.Command, in.Description, enabled); err != nil {
 			return err
@@ -272,13 +280,13 @@ func (a *API) handleUpdateCron(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !sync {
 			return err
 		}
-		return a.syncCron(r.Context(), c, user.ID, sv.ID, job.SiteID, "update", job.ID)
+		return a.syncCron(r.Context(), c, account, sv.ID, job.SiteID, "update", job.ID)
 	})
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	job, err = a.store.GetCronJob(r.Context(), user.ID, job.ID)
+	job, err = a.store.GetCronJob(r.Context(), account, job.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -291,7 +299,7 @@ func (a *API) handleDeleteCron(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	user := userFrom(r)
+	account := accountID(r)
 	err := a.store.WithCronLock(r.Context(), sv.ID, func(c store.CronTx) error {
 		if err := c.Delete(r.Context(), job.ID); err != nil {
 			return err
@@ -300,7 +308,7 @@ func (a *API) handleDeleteCron(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !sync {
 			return err
 		}
-		return a.syncCron(r.Context(), c, user.ID, sv.ID, job.SiteID, "delete", job.ID)
+		return a.syncCron(r.Context(), c, account, sv.ID, job.SiteID, "delete", job.ID)
 	})
 	if err != nil {
 		writeAPIError(w, err)
@@ -320,8 +328,8 @@ func (a *API) handleRunCron(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "root cron jobs need root tools; turn them on in the server's Overview")
 		return
 	}
-	user := userFrom(r)
-	site, err := a.cronSite(r.Context(), user.ID, job.SiteID)
+	account := accountID(r)
+	site, err := a.cronSite(r.Context(), account, job.SiteID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -330,7 +338,7 @@ func (a *API) handleRunCron(w http.ResponseWriter, r *http.Request) {
 	if job.SiteID != nil {
 		ref = store.SiteRef(*job.SiteID)
 	}
-	queued, err := a.jobs.Enqueue(r.Context(), user.ID, sv.ID, ref, protocol.ActionCronRun, protocol.CronRun{Site: site, Command: job.Command})
+	queued, err := a.jobs.Enqueue(r.Context(), account, sv.ID, ref, protocol.ActionCronRun, protocol.CronRun{Site: site, Command: job.Command})
 	if err != nil {
 		internalError(w, err)
 		return
@@ -358,7 +366,7 @@ func (a *API) handleSetRootTools(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "type the server's name to turn on root tools")
 		return
 	}
-	user := userFrom(r)
+	account := accountID(r)
 	changed := false
 	err := a.store.WithCronLock(r.Context(), sv.ID, func(c store.CronTx) error {
 		on, err := c.RootTools(r.Context())
@@ -377,14 +385,14 @@ func (a *API) handleSetRootTools(w http.ResponseWriter, r *http.Request) {
 		if in.Enabled {
 			change = "root tools on"
 		}
-		return a.syncCron(r.Context(), c, user.ID, sv.ID, nil, change, 0)
+		return a.syncCron(r.Context(), c, account, sv.ID, nil, change, 0)
 	})
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	if changed {
-		if err := a.store.RecordJob(r.Context(), user.ID, sv.ID, store.JobRef{}, "server.root_tools", mustJSON(map[string]bool{"enabled": in.Enabled}), true, ""); err != nil {
+		if err := a.store.RecordJob(r.Context(), account, sv.ID, store.JobRef{}, "server.root_tools", mustJSON(map[string]bool{"enabled": in.Enabled}), true, ""); err != nil {
 			log.Printf("recording root tools change on server %d: %v", sv.ID, err)
 		}
 	}

@@ -39,7 +39,11 @@ export default function Layout() {
             </NavLink>
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm">
-            <span className="hidden text-slate-500 sm:inline">{user.email}</span>
+            {user.role === 'viewer' && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">View only</span>}
+            <span className="hidden text-slate-500 sm:inline" title={user.team ? `${user.role} on ${user.team}'s team` : undefined}>
+              {user.email}
+              {user.team && <span className="text-slate-400"> · {user.team}'s team</span>}
+            </span>
             <button onClick={logout} className="rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900">
               Log out
             </button>

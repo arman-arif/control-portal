@@ -47,7 +47,7 @@ func (a *API) scopeFromQuery(w http.ResponseWriter, r *http.Request, sv store.Se
 	q := r.URL.Query()
 	if idText := q.Get("site_id"); idText != "" {
 		id, err := strconv.ParseInt(idText, 10, 64)
-		site, gerr := a.store.GetSite(r.Context(), userFrom(r).ID, id)
+		site, gerr := a.store.GetSite(r.Context(), accountID(r), id)
 		if err != nil || isNotFound(gerr) || gerr == nil && site.ServerID != sv.ID {
 			writeError(w, http.StatusNotFound, "site not found on this server")
 			return fileScope{}, false
@@ -103,7 +103,7 @@ func (a *API) recordFileChange(r *http.Request, serverID int64, scope fileScope,
 	if err != nil {
 		msg = err.Error()
 	}
-	if rerr := a.store.RecordJob(r.Context(), userFrom(r).ID, serverID, scope.ref(), protocol.ActionFilesOp, mustJSON(params), err == nil, msg); rerr != nil {
+	if rerr := a.store.RecordJob(r.Context(), accountID(r), serverID, scope.ref(), protocol.ActionFilesOp, mustJSON(params), err == nil, msg); rerr != nil {
 		log.Printf("recording file change on server %d: %v", serverID, rerr)
 	}
 }
@@ -117,6 +117,10 @@ func newUploadID() string {
 // fileRequest loads the server and scope of a file request, and the path,
 // defaulting to the top of the scope.
 func (a *API) fileRequest(w http.ResponseWriter, r *http.Request) (store.Server, fileScope, string, bool) {
+	// The whole server is for admins; a site's files are for its route's role.
+	if r.URL.Query().Get("root") == "1" && !a.allow(w, r, capServer) {
+		return store.Server{}, fileScope{}, "", false
+	}
 	sv, ok := a.linkedServer(w, r)
 	if !ok {
 		return sv, fileScope{}, "", false

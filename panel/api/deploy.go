@@ -58,7 +58,7 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.InstallationID != nil {
 		// The app clones over https with a token, and must be able to read the repository.
-		repo, err = a.checkAppRepo(r.Context(), userFrom(r).ID, *in.InstallationID, repo)
+		repo, err = a.checkAppRepo(r.Context(), accountID(r), *in.InstallationID, repo)
 		if isNotFound(err) {
 			writeError(w, http.StatusConflict, "no GitHub App is set up")
 			return
@@ -75,7 +75,7 @@ func (a *API) handleSetRepository(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	userID := userFrom(r).ID
+	userID := accountID(r)
 	site, err = a.store.SetSiteRepo(r.Context(), userID, site.ID, repo, branch, a.cfg.Secrets.Seal([]byte(newToken())))
 	if err != nil {
 		internalError(w, err)
@@ -144,7 +144,7 @@ func (a *API) handleSetDeployScript(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Script = &script
 	}
-	site, err := a.store.SetSiteDeployScript(r.Context(), userFrom(r).ID, site.ID, in.Script, in.TimeoutMinutes)
+	site, err := a.store.SetSiteDeployScript(r.Context(), accountID(r), site.ID, in.Script, in.TimeoutMinutes)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -197,7 +197,7 @@ func (a *API) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, err := a.store.ListDeployments(r.Context(), userFrom(r).ID, site.ID, 30)
+	list, err := a.store.ListDeployments(r.Context(), accountID(r), site.ID, 30)
 	if err != nil {
 		internalError(w, err)
 		return

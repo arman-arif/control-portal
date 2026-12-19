@@ -100,6 +100,11 @@ func (a *API) Recover(ctx context.Context) error {
 }
 
 func (a *API) Handler() http.Handler {
+	return a.auditMiddleware(csrfGuard(a.routes()))
+}
+
+// routes registers every route.
+func (a *API) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/auth/status", a.handleAuthStatus)
@@ -123,6 +128,13 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/account/2fa/passkeys/finish", a.requireUser(a.handleFinishPasskey))
 	mux.Handle("PATCH /api/account/2fa/passkeys/{id}", a.requireUser(a.handleRenamePasskey))
 	mux.Handle("DELETE /api/account/2fa/passkeys/{id}", a.requireUser(a.handleDeletePasskey))
+	mux.Handle("GET /api/team", a.requireUser(a.handleGetTeam))
+	mux.Handle("POST /api/team/invites", a.requireUser(a.handleCreateInvite))
+	mux.Handle("DELETE /api/team/invites/{id}", a.requireUser(a.handleDeleteInvite))
+	mux.Handle("PATCH /api/team/members/{id}", a.requireUser(a.handleSetMemberRole))
+	mux.Handle("DELETE /api/team/members/{id}", a.requireUser(a.handleRemoveMember))
+	mux.HandleFunc("GET /api/invites", a.handleGetInvite)
+	mux.HandleFunc("POST /api/invites/accept", a.handleAcceptInvite)
 
 	mux.Handle("GET /api/servers", a.requireUser(a.handleListServers))
 	mux.Handle("POST /api/servers", a.requireUser(a.handleCreateServer))
@@ -228,8 +240,7 @@ func (a *API) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 	mux.Handle("/", spaHandler(a.cfg.WebDir))
-
-	return a.auditMiddleware(csrfGuard(mux))
+	return mux
 }
 
 // csrfGuard requires a custom header on state-changing browser API calls.

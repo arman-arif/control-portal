@@ -7,21 +7,27 @@ import { StorageCard } from '../components/Storage.jsx'
 import { EmailCard } from '../components/Email.jsx'
 import { AuditLogCard } from '../components/AuditLog.jsx'
 import { TwoFactorCard } from '../components/Security.jsx'
+import { TeamCard } from '../components/Team.jsx'
+import { can, useAuth } from '../App.jsx'
 
+// Tabs, with the role each needs.
 const tabs = [
-  ['general', 'General'],
-  ['security', 'Security'],
-  ['audit', 'Audit log'],
+  ['general', 'General', 'admin'],
+  ['security', 'Security', 'viewer'],
+  ['team', 'Team', 'viewer'],
+  ['audit', 'Audit log', 'admin'],
 ]
 
 export default function Settings() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = tabs.some(([id]) => id === searchParams.get('tab')) ? searchParams.get('tab') : 'general'
+  const { user } = useAuth()
+  const shown = tabs.filter(([, , role]) => can(user, role))
+  const tab = shown.some(([id]) => id === searchParams.get('tab')) ? searchParams.get('tab') : shown[0][0]
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
       <div className="flex gap-1 border-b border-slate-200" role="tablist">
-        {tabs.map(([id, label]) => (
+        {shown.map(([id, label]) => (
           <button
             key={id}
             role="tab"
@@ -29,7 +35,7 @@ export default function Settings() {
             className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
               tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
-            onClick={() => setSearchParams(id === 'general' ? {} : { tab: id }, { replace: true })}
+            onClick={() => setSearchParams(id === shown[0][0] ? {} : { tab: id }, { replace: true })}
           >
             {label}
           </button>
@@ -43,6 +49,7 @@ export default function Settings() {
         </>
       )}
       {tab === 'security' && <TwoFactorCard />}
+      {tab === 'team' && <TeamCard />}
       {tab === 'audit' && <AuditLogCard />}
     </div>
   )
