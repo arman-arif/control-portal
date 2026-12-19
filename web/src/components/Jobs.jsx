@@ -100,6 +100,10 @@ export function jobLabel(action, params) {
   // A location is <server>/<sites|databases>/<name>/<time>.
   if (action === 'backup.restore') return `Restore a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
   if (action === 'backup.delete') return `Delete a backup of ${params?.location?.split('/')[2] ?? ''}`.trim()
+  if (action === 'site.repo.connect') {
+    const added = [params?.key_added && 'deploy key', params?.webhook_added && 'webhook'].filter(Boolean).join(' and ')
+    return `${added ? `Add ${added} to` : 'Check deploy key and webhook on'} ${params?.repository ?? ''}`
+  }
   if (action === 'site.install') return `Install ${installNames[params?.app] ?? params?.app ?? 'an app'} on ${params?.site?.domain ?? ''}`.trim()
   if (dbActionLabels[action]) return `${dbActionLabels[action]} ${params?.name ?? ''}`.trim()
   if (siteActionLabels[action]) return `${siteActionLabels[action]} ${params?.domain ?? params?.site?.domain ?? ''}`.trim()

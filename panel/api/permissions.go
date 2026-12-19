@@ -74,6 +74,9 @@ var routeCaps = map[string]capability{
 	"DELETE /api/sites/{id}":                       capSite,
 	"POST /api/sites/{id}/ssl":                     capSite,
 	"PUT /api/sites/{id}/repository":               capSite,
+	"POST /api/sites/{id}/repository/connect":      capSite,
+	"GET /api/git-hosts/{provider}/callback":       capServer, // finishes connecting a git host
+	"GET /api/git-hosts/{provider}/repositories":   capSite,   // names of private repositories
 	"POST /api/sites/{id}/repository/host-keys":    capSite,
 	"PUT /api/sites/{id}/deploy-script":            capSite,
 	"POST /api/sites/{id}/deploy":                  capSite,
@@ -133,6 +136,7 @@ var accountKinds = map[string]bool{
 	"team":                 true,
 	"account":              true,
 	"hooks":                true, // outside sessions
+	"git-hosts":            true, // {provider}, not an id
 }
 
 // routeKind is the first path segment after /api/ of a route pattern.

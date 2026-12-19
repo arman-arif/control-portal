@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arman-arif/control-portal/panel/githost"
 	"github.com/arman-arif/control-portal/panel/github"
 	"github.com/arman-arif/control-portal/panel/hub"
 	"github.com/arman-arif/control-portal/panel/jobs"
@@ -40,15 +41,18 @@ type Config struct {
 	// DeleteFromStorage removes one backup from a bucket; tests replace it.
 	DeleteFromStorage func(ctx context.Context, st protocol.S3Storage, location string) error
 	GitHubWeb         string // https://github.com unless set (for tests)
+	// GitHosts talks to gitlab.com and Bitbucket; tests point it at fakes.
+	GitHosts *githost.Client
 }
 
 type API struct {
-	cfg    Config
-	store  *store.Store
-	hub    *hub.Hub
-	jobs   *jobs.Runner
-	logins *rateLimiter
-	github *github.Client
+	cfg     Config
+	store   *store.Store
+	hub     *hub.Hub
+	jobs    *jobs.Runner
+	logins  *rateLimiter
+	github  *github.Client
+	githost *githost.Client
 	// started is when the panel started: agents get time to reconnect
 	// before they are reported offline.
 	started time.Time
@@ -72,9 +76,12 @@ func New(cfg Config, st *store.Store, h *hub.Hub) *API {
 	if cfg.GitHubWeb == "" {
 		cfg.GitHubWeb = "https://github.com"
 	}
+	if cfg.GitHosts == nil {
+		cfg.GitHosts = githost.New()
+	}
 	gh := github.New()
 	gh.API = cfg.GitHubAPI
-	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh, started: time.Now()}
+	a := &API{cfg: cfg, store: st, hub: h, jobs: jobs.New(st, h), logins: newRateLimiter(5, loginWindow), github: gh, githost: cfg.GitHosts, started: time.Now()}
 	a.jobs.OnFinish = func(ctx context.Context, job store.Job) {
 		a.jobFinished(ctx, job)
 		a.databaseJobFinished(ctx, job)
@@ -173,6 +180,13 @@ func (a *API) routes() *http.ServeMux {
 	mux.Handle("GET /api/github-app/repositories", a.requireUser(a.handleGitHubAppRepos))
 	// Signed with the app's webhook secret instead of a session.
 	mux.HandleFunc("POST /api/hooks/github-app", a.handleGitHubAppWebhook)
+	mux.Handle("GET /api/git-hosts", a.requireUser(a.handleListGitHosts))
+	mux.Handle("PUT /api/git-hosts/{provider}", a.requireUser(a.handleSaveGitApp))
+	mux.Handle("DELETE /api/git-hosts/{provider}", a.requireUser(a.handleDeleteGitHost))
+	mux.Handle("POST /api/git-hosts/{provider}/connect", a.requireUser(a.handleConnectGitHost))
+	mux.Handle("GET /api/git-hosts/{provider}/callback", a.requireUser(a.handleGitHostCallback))
+	mux.Handle("GET /api/git-hosts/{provider}/repositories", a.requireUser(a.handleGitHostRepos))
+	mux.Handle("POST /api/sites/{id}/repository/connect", a.requireUser(a.handleConnectRepository))
 	mux.Handle("GET /api/servers/{id}/databases", a.requireUser(a.handleListDatabases))
 	mux.Handle("POST /api/servers/{id}/databases", a.requireUser(a.handleCreateDatabase))
 	mux.Handle("DELETE /api/databases/{id}", a.requireUser(a.handleDeleteDatabase))
