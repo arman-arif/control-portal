@@ -57,6 +57,7 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 			internalError(w, err)
 			return
 		}
+		r = setAuditActor(r, u, "")
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
 }
@@ -153,6 +154,7 @@ func (a *API) handleSignup(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	setAuditActor(r, u, "auth.signup")
 	if err := a.startSession(w, r, u.ID); err != nil {
 		internalError(w, err)
 		return
@@ -183,11 +185,13 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+		setAuditActor(r, u, "auth.login_failed")
 		a.logins.Fail(key)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
 	a.logins.Reset(key)
+	setAuditActor(r, u, "auth.login")
 	if err := a.startSession(w, r, u.ID); err != nil {
 		internalError(w, err)
 		return
@@ -197,6 +201,9 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		if u, err := a.store.SessionUser(r.Context(), hashToken(c.Value)); err == nil {
+			setAuditActor(r, u, "auth.logout")
+		}
 		if err := a.store.DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
 			internalError(w, err)
 			return

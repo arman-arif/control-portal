@@ -129,8 +129,8 @@ func (s *Store) CreateBackupJob(ctx context.Context, userID int64, nb NewBackup,
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
-	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+jobCols, userID, nb.ServerID, b.ID, action, params))
+	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params, actor_id)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+jobCols, userID, nb.ServerID, b.ID, action, params, actorFrom(ctx)))
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
@@ -190,8 +190,8 @@ func (s *Store) StartBackupDelete(ctx context.Context, userID, id int64, action 
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
-	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+jobCols, userID, b.ServerID, b.ID, action, params))
+	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params, actor_id)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+jobCols, userID, b.ServerID, b.ID, action, params, actorFrom(ctx)))
 	if err != nil {
 		return Backup{}, Job{}, err
 	}
@@ -222,8 +222,8 @@ func (s *Store) StartRestore(ctx context.Context, userID, id int64, action strin
 	if err := tx.QueryRow(ctx, `SELECT server_id FROM backups WHERE id=$1`, id).Scan(&serverID); err != nil {
 		return Backup{}, Job{}, err
 	}
-	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+jobCols, userID, serverID, id, action, params))
+	job, err := scanJob(tx.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, backup_id, action, params, actor_id)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+jobCols, userID, serverID, id, action, params, actorFrom(ctx)))
 	if err != nil {
 		return Backup{}, Job{}, err
 	}

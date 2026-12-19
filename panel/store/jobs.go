@@ -32,13 +32,16 @@ type Job struct {
 	StartedAt  *time.Time      `json:"started_at"`
 	FinishedAt *time.Time      `json:"finished_at"`
 	Result     json.RawMessage `json:"result,omitempty"`
+	ActorID    *int64          `json:"actor_id"`
+	Actor      string          `json:"actor"` // email of who started it; empty for the panel
 }
 
-const jobCols = `id, server_id, site_id, database_id, database_user_id, backup_id, action, params, status, error, created_at, started_at, finished_at, result`
+const jobCols = `id, server_id, site_id, database_id, database_user_id, backup_id, action, params, status, error, created_at, started_at, finished_at, result,
+	actor_id, COALESCE((SELECT email FROM users WHERE users.id = jobs.actor_id), '')`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.ServerID, &j.SiteID, &j.DatabaseID, &j.DBUserID, &j.BackupID, &j.Action, &j.Params, &j.Status, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Result)
+	err := row.Scan(&j.ID, &j.ServerID, &j.SiteID, &j.DatabaseID, &j.DBUserID, &j.BackupID, &j.Action, &j.Params, &j.Status, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Result, &j.ActorID, &j.Actor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return j, ErrNotFound
 	}
@@ -60,8 +63,8 @@ func (s *Store) CreateJob(ctx context.Context, userID, serverID int64, ref JobRe
 	if params == nil {
 		params = json.RawMessage(`{}`)
 	}
-	return scanJob(s.db.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, site_id, database_id, database_user_id, action, params)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+jobCols, userID, serverID, ref.SiteID, ref.DatabaseID, ref.DBUserID, action, params))
+	return scanJob(s.db.QueryRow(ctx, `INSERT INTO jobs(user_id, server_id, site_id, database_id, database_user_id, action, params, actor_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+jobCols, userID, serverID, ref.SiteID, ref.DatabaseID, ref.DBUserID, action, params, actorFrom(ctx)))
 }
 
 // ClaimNextJob marks the oldest queued job of a server as running and returns
@@ -170,8 +173,8 @@ func (s *Store) RecordJob(ctx context.Context, userID, serverID int64, ref JobRe
 	if !ok {
 		status = JobFailed
 	}
-	_, err := s.db.Exec(ctx, `INSERT INTO jobs(user_id, server_id, site_id, database_id, database_user_id, action, params, status, error, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())`,
-		userID, serverID, ref.SiteID, ref.DatabaseID, ref.DBUserID, action, params, status, errMsg)
+	_, err := s.db.Exec(ctx, `INSERT INTO jobs(user_id, server_id, site_id, database_id, database_user_id, action, params, status, error, started_at, finished_at, actor_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now(), $10)`,
+		userID, serverID, ref.SiteID, ref.DatabaseID, ref.DBUserID, action, params, status, errMsg, actorFrom(ctx))
 	return err
 }

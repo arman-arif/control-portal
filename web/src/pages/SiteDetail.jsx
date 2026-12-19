@@ -132,7 +132,10 @@ export default function SiteDetail() {
                     >
                       <JobStatus status={j.status} />
                       <span className="text-sm">{jobLabel(j.action, j.params)}</span>
-                      <span className="ml-auto text-xs text-slate-500">{timeAgo(j.created_at)}</span>
+                      <span className="ml-auto text-xs text-slate-500">
+                        {j.actor ? `${j.actor} · ` : ''}
+                        {timeAgo(j.created_at)}
+                      </span>
                     </button>
                     {shownJob === j.id && (
                       <div className="px-5 pb-4">

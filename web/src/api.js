@@ -65,6 +65,9 @@ export const api = {
   login: (email, password) => request('POST', '/api/auth/login', { email, password }),
   logout: () => request('POST', '/api/auth/logout'),
 
+  audit: ({ actor = '', before = 0 } = {}) =>
+    request('GET', `/api/audit?${actor ? `actor=${actor}&` : ''}${before ? `before=${before}` : ''}`),
+
   servers: () => request('GET', '/api/servers'),
   server: (id) => request('GET', `/api/servers/${id}`),
   createServer: (name) => request('POST', '/api/servers', { name }),

@@ -5,14 +5,42 @@ import { usePolling } from '../usePolling.js'
 import { Button, Card, ErrorNote, Field, Spinner } from '../components/ui.jsx'
 import { StorageCard } from '../components/Storage.jsx'
 import { EmailCard } from '../components/Email.jsx'
+import { AuditLogCard } from '../components/AuditLog.jsx'
+
+const tabs = [
+  ['general', 'General'],
+  ['audit', 'Audit log'],
+]
 
 export default function Settings() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = tabs.some(([id]) => id === searchParams.get('tab')) ? searchParams.get('tab') : 'general'
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-      <EmailCard />
-      <StorageCard />
-      <GitHubAppCard />
+      <div className="flex gap-1 border-b border-slate-200" role="tablist">
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
+              tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
+            onClick={() => setSearchParams(id === 'general' ? {} : { tab: id }, { replace: true })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'general' && (
+        <>
+          <EmailCard />
+          <StorageCard />
+          <GitHubAppCard />
+        </>
+      )}
+      {tab === 'audit' && <AuditLogCard />}
     </div>
   )
 }
