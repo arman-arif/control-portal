@@ -55,6 +55,8 @@ func runSiteInstall(ctx context.Context, send sendFunc, id string, raw json.RawM
 	switch p.App {
 	case protocol.InstallWordPress:
 		return runSteps(ctx, send, id, wordPressSteps(p))
+	case protocol.InstallLaravel, protocol.InstallSymfony, protocol.InstallCodeIgniter:
+		return runSteps(ctx, send, id, composerSteps(p))
 	}
 	return protocol.JobResult{Error: "unsupported app " + p.App}
 }
@@ -64,6 +66,19 @@ func runSiteInstall(ctx context.Context, send sendFunc, id string, raw json.RawM
 func checkFreshSite(s protocol.Site) error {
 	if _, err := lookupUser(s.SystemUser); err != nil {
 		return fmt.Errorf("user %s does not exist; is the site set up?", s.SystemUser)
+	}
+	// With a web directory, the site folder holds only the way down to it.
+	if s.WebDir != "" {
+		top, _, _ := strings.Cut(s.WebDir, "/")
+		above, err := os.ReadDir(rooted(s.Dir()))
+		if err != nil {
+			return fmt.Errorf("the site folder %s is missing; is the site set up?", s.Dir())
+		}
+		for _, e := range above {
+			if e.Name() != top {
+				return fmt.Errorf("%s already has files in it (%s); an app is only installed into a new, empty site", s.Dir(), e.Name())
+			}
+		}
 	}
 	entries, err := os.ReadDir(rooted(s.Root()))
 	if err != nil {
@@ -172,8 +187,8 @@ func wordPressSteps(p protocol.SiteInstall) []step {
 		{title: "write wp-config.php", fn: func(ctx context.Context, out io.Writer) error {
 			// The file holds the database password, so it goes through
 			// stdin and never into the job log.
-			if _, errOut, err := runAsUserWithInput(ctx, s, s.Root(), wpConfig(p), "sh", "-c", wpConfigWriteScript); err != nil {
-				return fmt.Errorf("writing wp-config.php: %v %s", err, strings.TrimSpace(errOut))
+			if err := writeAsUser(ctx, s, s.Root(), "wp-config.php", wpConfig(p)); err != nil {
+				return err
 			}
 			fmt.Fprintf(out, "WordPress uses the database %s as %s\n", p.Database, p.DBUser)
 			return nil
@@ -181,13 +196,130 @@ func wordPressSteps(p protocol.SiteInstall) []step {
 	}
 }
 
-const wpConfigWriteScript = `set -e
-tmp=$(mktemp wp-config.keel-XXXXXX)
+// writeAsUserScript writes stdin to the file named by its argument, through a
+// temporary file, as whoever runs it.
+const writeAsUserScript = `set -e
+tmp=$(mktemp "$1.keel-XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cat >"$tmp"
 chmod 640 "$tmp"
-mv -f "$tmp" wp-config.php
+mv -f "$tmp" "$1"
 trap - EXIT`
+
+// writeAsUser writes a file in dir as the site user. The content goes
+// through stdin, so it never shows in a process list or the job log.
+func writeAsUser(ctx context.Context, s protocol.Site, dir, name, content string) error {
+	if _, errOut, err := runAsUserWithInput(ctx, s, dir, content, "sh", "-c", writeAsUserScript, "sh", name); err != nil {
+		return fmt.Errorf("writing %s: %v %s", name, err, strings.TrimSpace(errOut))
+	}
+	return nil
+}
+
+func readAsUser(ctx context.Context, s protocol.Site, dir, name string) (string, error) {
+	out, errOut, err := runAsUserWithInput(ctx, s, dir, "", "head", "-c", "262144", name)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %v %s", name, err, strings.TrimSpace(errOut))
+	}
+	return out, nil
+}
+
+// composerCreateScript makes the project beside the site folder, since
+// Composer wants an empty target, then moves it in over Keel's placeholder.
+const composerCreateScript = `tmp="$HOME/.keel/install"
+rm -rf "$tmp"
+mkdir -p "$HOME/.keel"
+php /usr/bin/composer create-project --no-interaction --no-progress --prefer-dist "$KEEL_PACKAGE" "$tmp"
+rm -f "$KEEL_SITE_DIR/public/index.php"
+rmdir "$KEEL_SITE_DIR/public"
+cp -a "$tmp/." "$KEEL_SITE_DIR/"
+rm -rf "$tmp"
+`
+
+const composerPath = "/usr/bin/composer"
+
+// composerSteps installs a PHP framework with composer create-project, as
+// the site user, then sets it up for this site.
+func composerSteps(p protocol.SiteInstall) []step {
+	s := p.Site
+	pkg := protocol.ComposerPackages[p.App]
+	steps := []step{
+		{title: "check that " + s.Dir() + " is a new site", fn: func(context.Context, io.Writer) error {
+			if err := checkFreshSite(s); err != nil {
+				return err
+			}
+			if _, err := os.Stat(rooted(composerPath)); err != nil {
+				return errors.New("Composer is not installed; install it from the server's Stack tab")
+			}
+			return nil
+		}},
+		{title: "composer create-project " + pkg, fn: func(ctx context.Context, out io.Writer) error {
+			if err := ensurePHPShim(s.PHPVersion); err != nil {
+				return err
+			}
+			if _, err := runAsUser(ctx, out, s, s.HomeDir(), userEnv(s, "KEEL_PACKAGE="+pkg), "bash", "-e", "-c", composerCreateScript); err != nil {
+				return fmt.Errorf("composer create-project failed: %w", err)
+			}
+			return nil
+		}},
+	}
+	url := "http://" + s.Domain
+	switch p.App {
+	case protocol.InstallLaravel:
+		steps = append(steps,
+			step{title: "point .env at the database " + p.Database, fn: func(ctx context.Context, out io.Writer) error {
+				env, err := readAsUser(ctx, s, s.Dir(), ".env")
+				if err != nil {
+					return err
+				}
+				return writeAsUser(ctx, s, s.Dir(), ".env", setEnvVars(env, [][2]string{
+					{"APP_ENV", "production"}, {"APP_DEBUG", "false"}, {"APP_URL", url},
+					{"DB_CONNECTION", "mysql"}, {"DB_HOST", "localhost"}, {"DB_PORT", "3306"},
+					{"DB_DATABASE", p.Database}, {"DB_USERNAME", p.DBUser}, {"DB_PASSWORD", p.DBPassword},
+				}))
+			}},
+			step{title: "php artisan migrate", fn: func(ctx context.Context, out io.Writer) error {
+				if _, err := runAsUser(ctx, out, s, s.Dir(), userEnv(s), "php", "artisan", "migrate", "--force", "--no-interaction"); err != nil {
+					return fmt.Errorf("the project is in place, but making its database tables failed: %w", err)
+				}
+				return nil
+			}},
+		)
+	case protocol.InstallSymfony:
+		steps = append(steps, step{title: "run Symfony in the prod environment", fn: func(ctx context.Context, out io.Writer) error {
+			return writeAsUser(ctx, s, s.Dir(), ".env.local", "# Written by Keel. Settings here override .env on this server.\nAPP_ENV=prod\n")
+		}})
+	case protocol.InstallCodeIgniter:
+		steps = append(steps, step{title: "write .env for production", fn: func(ctx context.Context, out io.Writer) error {
+			env, err := readAsUser(ctx, s, s.Dir(), "env")
+			if err != nil {
+				return err
+			}
+			return writeAsUser(ctx, s, s.Dir(), ".env", strings.TrimRight(env, "\n")+"\n\n# Set by Keel.\nCI_ENVIRONMENT = production\napp.baseURL = '"+url+"/'\n")
+		}})
+	}
+	return steps
+}
+
+// setEnvVars sets KEY=value lines in a .env file's content: the first line
+// that sets the key, even commented out, is replaced; a key the file doesn't
+// mention is added at the end.
+func setEnvVars(content string, vars [][2]string) string {
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	for _, kv := range vars {
+		line, found := kv[0]+"="+kv[1], false
+		for i, l := range lines {
+			name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "#"))
+			if strings.HasPrefix(name, kv[0]+"=") {
+				lines[i], found = line, true
+				break
+			}
+		}
+		if !found {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
 
 // wpSaltChars leaves out quotes and backslashes, so a salt needs no escaping
 // inside a single-quoted PHP string.

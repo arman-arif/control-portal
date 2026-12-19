@@ -120,3 +120,69 @@ func TestInstallWordPress(t *testing.T) {
 		return v.Status == store.SiteFailed && strings.Contains(v.Error, "wasn't set up")
 	})
 }
+
+func TestInstallFrameworks(t *testing.T) {
+	srv := newTestServer(t)
+	c := newClient(t, srv.URL)
+	c.do("POST", "/api/auth/signup", credentials{"owner@example.com", "password123"}, nil)
+	var created struct {
+		Server  serverView  `json:"server"`
+		Install installInfo `json:"install"`
+	}
+	c.do("POST", "/api/servers", map[string]string{"name": "Web 1"}, &created)
+	sites := fmt.Sprintf("/api/servers/%d/sites", created.Server.ID)
+	token := created.Install.Command[strings.LastIndex(created.Install.Command, " ")+1:]
+	_, secret := registerAgent(t, srv.URL, token)
+	agent := connectAgent(t, srv.URL, secret)
+	setInventory := func(inv protocol.Inventory, ready func(*protocol.Inventory) bool) {
+		agent.send(t, protocol.TypeInventory, "", inv)
+		eventually(t, func() bool {
+			var snap struct{ Inventory *protocol.Inventory }
+			c.do("GET", fmt.Sprintf("/api/servers/%d/stats", created.Server.ID), nil, &snap)
+			return snap.Inventory != nil && ready(snap.Inventory)
+		})
+	}
+	setInventory(protocol.Inventory{Nginx: "1.24.0", PHP: []string{"8.3"}, MariaDB: "10.11.6"}, func(*protocol.Inventory) bool { return true })
+	symfony := map[string]any{"domain": "sf.example.com", "php_version": "8.3", "install": "symfony", "web_dir": "web"}
+	if code := c.do("POST", sites, symfony, nil); code != 409 {
+		t.Fatalf("Symfony without Composer = %d", code)
+	}
+	setInventory(protocol.Inventory{Nginx: "1.24.0", PHP: []string{"8.3"}, MariaDB: "10.11.6", Composer: "2.7.1"}, func(inv *protocol.Inventory) bool { return inv.Composer != "" })
+
+	next := func(action string) json.RawMessage {
+		t.Helper()
+		id, job := agent.readJob(t)
+		if job.Action != action {
+			t.Fatalf("agent got %s, want %s", job.Action, action)
+		}
+		agent.send(t, protocol.TypeJobResult, id, protocol.JobResult{OK: true})
+		return job.Params
+	}
+	var made struct {
+		Site     siteView `json:"site"`
+		Database string   `json:"database"`
+	}
+	// Symfony: no database, served from public whatever was asked.
+	if code := c.do("POST", sites, symfony, &made); code != 202 || made.Site.WebDir != "public" || made.Database != "" {
+		t.Fatalf("symfony = %d, %+v", code, made)
+	}
+	next(protocol.ActionSiteCreate)
+	var install protocol.SiteInstall
+	json.Unmarshal(next(protocol.ActionSiteInstall), &install)
+	if install.App != protocol.InstallSymfony || install.Database != "" || install.DBPassword != "" || install.Validate(true) != nil {
+		t.Fatalf("symfony install %+v", install)
+	}
+
+	// Laravel: a database of its own.
+	if code := c.do("POST", sites, map[string]any{"domain": "shop.example.com", "php_version": "8.3", "install": "laravel"}, &made); code != 202 ||
+		made.Site.WebDir != "public" || made.Database != "app_shop_example_com" {
+		t.Fatalf("laravel = %d, %+v", code, made)
+	}
+	next(protocol.ActionSiteCreate)
+	next(protocol.ActionDBCreate)
+	next(protocol.ActionDBUserCreate)
+	json.Unmarshal(next(protocol.ActionSiteInstall), &install)
+	if install.App != protocol.InstallLaravel || install.Database != "app_shop_example_com" || install.DBPassword == "" || install.Validate(true) != nil {
+		t.Fatalf("laravel install %+v", install)
+	}
+}

@@ -12,10 +12,21 @@ const ActionSiteInstall = "site.install"
 
 // Apps Keel can install.
 const (
-	InstallWordPress = "wordpress"
+	InstallWordPress   = "wordpress"
+	InstallLaravel     = "laravel"
+	InstallSymfony     = "symfony"
+	InstallCodeIgniter = "codeigniter"
 )
 
-var Installs = []string{InstallWordPress}
+var Installs = []string{InstallWordPress, InstallLaravel, InstallSymfony, InstallCodeIgniter}
+
+// ComposerPackages are what `composer create-project` makes for the PHP
+// frameworks.
+var ComposerPackages = map[string]string{
+	InstallLaravel:     "laravel/laravel",
+	InstallSymfony:     "symfony/skeleton",
+	InstallCodeIgniter: "codeigniter4/appstarter",
+}
 
 // SiteInstall is what the agent needs to install App into Site.
 type SiteInstall struct {
@@ -34,15 +45,24 @@ type SiteInstall struct {
 // InstallSiteType is the type of site an app needs.
 func InstallSiteType(app string) string {
 	switch app {
-	case InstallWordPress:
+	case InstallWordPress, InstallLaravel, InstallSymfony, InstallCodeIgniter:
 		return SitePHP
 	}
 	return ""
 }
 
+// InstallWebDir is the web directory an app is served from: WordPress from
+// the site folder itself, the frameworks from public.
+func InstallWebDir(app string) string {
+	if app == InstallWordPress {
+		return ""
+	}
+	return "public"
+}
+
 // InstallNeedsDatabase reports whether an app is installed with a database
 // of its own.
-func InstallNeedsDatabase(app string) bool { return app == InstallWordPress }
+func InstallNeedsDatabase(app string) bool { return app == InstallWordPress || app == InstallLaravel }
 
 // Validate checks an install; needPassword is true on the agent, which gets
 // the password, and false in the panel, which stores the job without it.
@@ -55,6 +75,9 @@ func (p SiteInstall) Validate(needPassword bool) error {
 	}
 	if p.Site.Kind() != InstallSiteType(p.App) {
 		return fmt.Errorf("%s needs a %s site", p.App, InstallSiteType(p.App))
+	}
+	if p.Site.WebDir != InstallWebDir(p.App) {
+		return fmt.Errorf("%s is served from the web directory %q", p.App, InstallWebDir(p.App))
 	}
 	if !InstallNeedsDatabase(p.App) {
 		if p.Database != "" || p.DBUser != "" || p.DBPassword != "" {

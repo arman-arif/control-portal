@@ -33,6 +33,27 @@ export const siteTypes = [
   { id: 'node', label: 'Node.js', hint: 'Nginx passes requests to your app, which listens on a port Keel picks for it.' },
   { id: 'python', label: 'Python', hint: 'Nginx passes requests to your app, which listens on a port Keel picks for it.' },
 ]
+// What each one-click install needs and does, shown under the form.
+const installNotes = {
+  wordpress: {
+    database: true,
+    text: 'Keel downloads the latest WordPress from wordpress.org, makes a database and a database user for it, and writes wp-config.php. When the site is ready, open it right away to pick the language and make the admin account: until you do, anyone who finds the site can.',
+  },
+  laravel: {
+    database: true,
+    composer: true,
+    text: 'Keel runs composer create-project laravel/laravel, makes a database and a database user, points .env at them with APP_ENV=production, and runs the migrations. This takes a few minutes.',
+  },
+  symfony: {
+    composer: true,
+    text: 'Keel runs composer create-project symfony/skeleton and sets APP_ENV=prod in .env.local. This takes a few minutes. A new Symfony project has no pages, so the site answers 404 until you add a route.',
+  },
+  codeigniter: {
+    composer: true,
+    text: 'Keel runs composer create-project codeigniter4/appstarter and writes .env for production with the site address. This takes a few minutes.',
+  },
+}
+
 export const isApp = (type) => type === 'node' || type === 'python'
 export const siteTypeLabel = (site) =>
   site.type === 'php' ? `PHP ${site.php_version}` : (siteTypes.find((t) => t.id === site.type)?.label ?? site.type)
@@ -109,9 +130,11 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
       ? 'Install Nginx from the Stack tab first.'
       : isPHP && phpVersions.length === 0
         ? 'Install a PHP version from the Stack tab first, or pick another type.'
-        : install === 'wordpress' && noDatabase
-          ? 'WordPress needs a database: install MySQL or MariaDB from the Stack tab first.'
-          : ''
+        : installNotes[install]?.database && noDatabase
+          ? `${installNames[install]} needs a database: install MySQL or MariaDB from the Stack tab first.`
+          : installNotes[install]?.composer && !inventory.composer
+            ? `${installNames[install]} is installed with Composer: install Composer from the Stack tab first.`
+            : ''
 
   // Each type starts from its usual web directory.
   const pickType = (next) => {
@@ -197,7 +220,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
             </select>
           </label>
         )}
-        {install !== 'wordpress' && (
+        {!install && (
           <Field
             label={isApp(type) ? 'Web directory (optional)' : 'Web directory'}
             placeholder={isPHP ? 'public' : isApp(type) ? 'none' : 'the site folder'}
@@ -206,12 +229,7 @@ function NewSiteForm({ serverId, online, inventory, onCancel, onCreated }) {
           />
         )}
       </div>
-      {install === 'wordpress' && (
-        <p className="rounded-md bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
-          Keel downloads the latest WordPress from wordpress.org, makes a database and a database user for it, and writes wp-config.php. When
-          the site is ready, open it right away to pick the language and make the admin account: until you do, anyone who finds the site can.
-        </p>
-      )}
+      {install && <p className="rounded-md bg-indigo-50 px-3 py-2 text-xs text-indigo-800">{installNotes[install].text}</p>}
       <p className="text-xs text-slate-500">
         {siteTypes.find((t) => t.id === type).hint}{' '}
         {isApp(type)
